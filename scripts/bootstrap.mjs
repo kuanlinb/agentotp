@@ -4,12 +4,11 @@
 //   node scripts/bootstrap.mjs admin                 建立「管理員」加入邀請
 //   node scripts/bootstrap.mjs recover <user_id>     幫既有使用者建立復原邀請
 //   node scripts/bootstrap.mjs user [數量]           建立一般使用者邀請（測試用）
-import { execSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { instanceOrigin, wranglerConfigArgs } from "./lib/config.mjs";
+import { instanceOrigin, wrangler, wranglerConfigArgs } from "./lib/config.mjs";
 
 // 網址：環境變數 ORIGIN，否則 wrangler.prod.jsonc 的 vars.ORIGIN
 const ORIGIN = instanceOrigin();
@@ -27,12 +26,12 @@ for (let i = 0; i < n; i++) {
   stmts.push(`INSERT INTO invites (id, token_hash, kind, role, target_user_id, note, created_at, expires_at) VALUES ('${id()}', '${hash}', '${kind}', '${role}', ${target}, 'bootstrap', ${now}, ${now + 86400});`);
   urls.push(`${ORIGIN}/invite#${token}`);
 }
-// SQL 寫進暫存檔再執行（Windows 的 shell 會把 --command 的內容拆散）
+// SQL 寫進暫存檔再執行，邀請碼的雜湊才不會出現在指令列
 const dir = mkdtempSync(join(tmpdir(), "agentotp-"));
 const file = join(dir, "invite.sql");
 writeFileSync(file, stmts.join(String.fromCharCode(10)));
 try {
-  execSync(`npx wrangler d1 execute DB --remote ${wranglerConfigArgs().join(" ")} --file "${file}" --yes`, { stdio: ["ignore", "ignore", "inherit"] });
+  wrangler(["d1", "execute", "DB", "--remote", ...wranglerConfigArgs(), "--file", file, "--yes"], { stdio: ["ignore", "ignore", "inherit"] });
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

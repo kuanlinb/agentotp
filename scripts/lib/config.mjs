@@ -1,6 +1,7 @@
 // Shared helpers for scripts that talk to a deployed instance.
 // The public wrangler.jsonc has no account-specific ids; an owner's wrangler.prod.jsonc (gitignored)
 // is merged over it into wrangler.prod.generated.json (also gitignored), which remote commands use via --config.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +70,11 @@ export function loadConfig() {
 export function wranglerConfigArgs() {
   const { path } = loadConfig();
   return ["--config", relative(process.cwd(), path) || path];
+}
+
+/** Runs the project's wrangler with node directly: no shell, so arguments with spaces stay intact on every OS */
+export function wrangler(args, opts = {}) {
+  return execFileSync(process.execPath, [join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js"), ...args], opts);
 }
 
 /** Instance URL: $ORIGIN, else vars.ORIGIN from the (merged) config */

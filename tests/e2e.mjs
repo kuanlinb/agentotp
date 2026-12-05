@@ -1,7 +1,7 @@
 // 端到端測試：兩個使用者（Alice 管理員、朋友）用虛擬 Passkey 走完整流程。
 // 用法：node tests/e2e.mjs [BASE]   （或環境變數 E2E_BASE；預設 http://localhost:5173，需要 TEST_MODE=1）
 import { chromium } from "@playwright/test";
-import { createHmac, hkdfSync } from "node:crypto";
+import { createHmac, hkdfSync, randomInt } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import QRCode from "qrcode";
@@ -33,7 +33,7 @@ const validCodes = (secret, opts = {}) => {
   const p = opts.period || 30;
   return [-1, 0, 1].map((k) => totp(secret, { ...opts, t: Date.now() + k * p * 1000 }));
 };
-const randSecret = () => { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; return Array.from({ length: 32 }, () => A[Math.floor(Math.random() * 32)]).join(""); };
+const randSecret = () => { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; return Array.from({ length: 32 }, () => A[randomInt(32)]).join(""); };
 
 const VA_OPTS = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true };
 
