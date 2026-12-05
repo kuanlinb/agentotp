@@ -39,6 +39,11 @@ npx wrangler secret put AGENTOTP_SECRET        # paste the root secret
 npm run deploy
 ```
 
+On a first deploy the Worker does not exist yet, so `wrangler secret put` asks whether to create it: answer yes.
+It creates an empty Worker that `npm run deploy` then replaces. The first deploy creates a Worker named `agentotp`,
+a D1 database `agentotp` and a KV namespace `agentotp-oauth-kv` (change `name` and `database_name` in
+`wrangler.jsonc` to use other names). From a fresh clone it takes about a minute.
+
 `npm run deploy` runs [`scripts/deploy.mjs`](../scripts/deploy.mjs): it applies migrations if the database already
 exists, builds, runs `wrangler deploy` (which creates the D1 database and KV namespace on the first run), and applies
 migrations again. Then continue with step 3 above.
@@ -109,4 +114,12 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
 
 ## Removing an instance
 
-Delete the Worker, the D1 database and the KV namespace in the Cloudflare dashboard. Export your accounts first.
+Export your accounts first. Then delete the Worker, the D1 database and the KV namespace in the Cloudflare dashboard,
+or from the command line (these are the default names):
+
+```bash
+npx wrangler delete --name agentotp
+npx wrangler d1 delete agentotp
+npx wrangler kv namespace list                  # find the id of agentotp-oauth-kv
+npx wrangler kv namespace delete --namespace-id <id>
+```
