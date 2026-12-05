@@ -1,0 +1,5 @@
+# Vulnerabilities in the AgentOTP software. Problems with a specific instance go to whoever runs it.
+Contact: https://github.com/kuanlinb/agentotp/security/advisories/new
+Policy: https://github.com/kuanlinb/agentotp/blob/main/SECURITY.md
+Expires: 2027-11-01T00:00:00.000Z
+Preferred-Languages: en, zh-TW

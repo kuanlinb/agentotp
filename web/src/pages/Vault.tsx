@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Lock, MoreHorizontal, Plus, Search, Users } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { api, errorMessage } from "@/lib/api";
+import { useRouter } from "@/lib/router";
+import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
+import { vaultMsgs } from "@/i18n/vault";
+import { PageHeader } from "@/App";
+import { InstallHint } from "@/components/InstallHint";
+import { AddAccountSheet } from "@/components/AddAccountSheet";
+import { AccountSheet } from "@/components/AccountSheet";
+
+export interface VaultAccount {
+  id: string;
+  issuer: string;
+  label: string;
+  digits: number;
+  period: number;
+  algorithm: string;
+  require_approval: boolean;
+  notify_access?: boolean;
+  owner_id: string;
+  owner_name: string;
+  mine: boolean;
+  shared_with: { id: string; name: string }[];
+  code: string;
+  next_code: string;
+  expires_in: number;
+}
+
+export function VaultPage() {
+  const t = useT(vaultMsgs);
+  const { navigate } = useRouter();
+  const [accounts, setAccounts] = useState<VaultAccount[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = accounts?.find((a) => a.id === selectedId) ?? null;
+  const [tick, setTick] = useState(Date.now());
+  const fetchedAt = useRef(0);
+  const offset = useRef(0);
+
+  const loading = useRef(false);
+
+  const load = useCallback(async () => {
+    loading.current = true;
+    try {
+      const v = await api<{ server_time: number; accounts: VaultAccount[] }>("GET", "/app-api/vault");
+      offset.current = v.server_time - Date.now();
+      fetchedAt.current = v.server_time;
+      // Service2 排在 Service10 前面
+      const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+      setAccounts(v.accounts.sort((x, y) => byName.compare(x.issuer, y.issuer) || byName.compare(x.label, y.label)));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      loading.current = false;
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  // 每秒更新倒數；任何帳號跨過週期就重新抓
+  useEffect(() => {
+    const t = setInterval(() => {
+      const n = Date.now();
+      setTick(n);
+      if (!accounts?.length || document.hidden) return;
+      const serverNow = n + offset.current;
+      const crossed = accounts.some((a) => Math.floor(serverNow / 1000 / a.period) > Math.floor(fetchedAt.current / 1000 / a.period));
+      if (crossed && !loading.current) load();
+    }, 1000);
+    const onVis = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [accounts, load]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!accounts) return null;
+    return q ? accounts.filter((a) => `${a.issuer} ${a.label} ${a.owner_name}`.toLowerCase().includes(q)) : accounts;
+  }, [accounts, query]);
+
+  return (
+    <>
+      <PageHeader
+        title={t.title}
+        subtitle={accounts?.length ? t.subtitle(accounts.length) : undefined}
+        action={<Button size="icon" className="size-11 rounded-full" onClick={() => setAdding(true)} aria-label={t.addAccount}><Plus className="size-5" /></Button>}
+      />
+      <div className="mb-4 space-y-3">
+        <InstallHint dismissible />
+      </div>
+      {accounts && accounts.length > 3 && (
+        <div className="relative mb-4">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.searchPlaceholder} className="h-11 rounded-xl pl-10 text-base" />
+        </div>
+      )}
+      {!filtered ? (
+        <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[92px] rounded-2xl" />)}</div>
+      ) : accounts!.length === 0 ? (
+        <EmptyState onAdd={() => setAdding(true)} />
+      ) : filtered.length === 0 ? (
+        <div className="py-10 text-center">
+          <p className="text-muted-foreground">{t.notFound(query)}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{t.searchHint}</p>
+          <Button variant="outline" size="sm" className="mt-4" onClick={() => setQuery("")}>{t.clearSearch}</Button>
+        </div>
+      ) : (
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
+          {filtered.map((a) => (
+            <CodeCard key={a.id} a={a} now={tick + offset.current} fetchedAt={fetchedAt.current} onMore={() => setSelectedId(a.id)} />
+          ))}
+        </ul>
+      )}
+      <AddAccountSheet open={adding} onOpenChange={setAdding} onAdded={load} />
+      <AccountSheet account={selected} onClose={() => setSelectedId(null)} onChanged={load} />
+    </>
+  );
+}
+
+function EmptyState({ onAdd }: { onAdd: () => void }) {
+  const t = useT(vaultMsgs);
+  return (
+    <div className="flex flex-col items-center rounded-3xl border border-dashed px-6 py-14 text-center">
+      <div className="flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground"><Lock className="size-6" /></div>
+      <p className="mt-4 text-lg font-semibold">{t.emptyTitle}</p>
+      <p className="mt-1 max-w-xs text-sm text-muted-foreground">{t.emptyDesc}</p>
+      <p className="mt-2 max-w-xs text-sm text-muted-foreground">{t.sharedAppearHere}</p>
+      <Button className="mt-6 rounded-xl" onClick={onAdd}><Plus /> {t.addFirst}</Button>
+    </div>
+  );
+}
+
+function formatCode(code: string) {
+  if (code.length === 6) return `${code.slice(0, 3)} ${code.slice(3)}`;
+  if (code.length === 8) return `${code.slice(0, 4)} ${code.slice(4)}`;
+  return code;
+}
+
+function CodeCard({ a, now, fetchedAt, onMore }: { a: VaultAccount; now: number; fetchedAt: number; onMore: () => void }) {
+  const t = useT(vaultMsgs);
+  const remaining = a.period - (Math.floor(now / 1000) % a.period);
+  // 抓資料之後跨過週期：先顯示 next_code，等重新抓到新資料
+  const passed = Math.floor(now / 1000 / a.period) - Math.floor(fetchedAt / 1000 / a.period);
+  const code = passed <= 0 ? a.code : passed === 1 ? a.next_code : "·".repeat(a.digits);
+  const urgent = remaining <= 5;
+
+  const copy = async () => {
+    const value = urgent && passed <= 0 ? a.next_code : code;
+    try {
+      await navigator.clipboard.writeText(value);
+      api("POST", `/app-api/accounts/${a.id}/copied`).catch(() => {});
+      toast.success(urgent ? t.copiedNext : t.copied, { duration: 1500 });
+    } catch {
+      toast.error(t.copyFailed);
+    }
+  };
+
+  return (
+    <li className="min-w-0 rounded-2xl border bg-card shadow-[0_1px_0_rgba(14,26,43,0.04),0_8px_24px_-16px_rgba(14,26,43,0.25)] transition-[transform,background-color] active:scale-[0.99] active:bg-accent/60">
+      <div className="flex items-center gap-3 px-4 pt-4">
+        <Avatar name={a.issuer} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-semibold">{a.issuer}</span>
+            {a.require_approval && <Lock className="size-3.5 shrink-0 text-warning" aria-label={t.aiNeedsApproval} />}
+            {!a.mine && <Badge variant="secondary" className="h-5 shrink-0 gap-1 px-1.5 text-[10px]"><Users className="size-3" />{a.owner_name}</Badge>}
+          </div>
+          {a.label && <div className="truncate text-xs text-muted-foreground">{a.label}</div>}
+        </div>
+        <Ring remaining={remaining} period={a.period} urgent={urgent} />
+        <Button variant="ghost" size="icon" className="-mr-2 size-9 shrink-0 rounded-full text-muted-foreground" onClick={onMore} aria-label={t.more}>
+          <MoreHorizontal />
+        </Button>
+      </div>
+      <button className="flex w-full items-end justify-between gap-2 px-4 pb-4 pt-1 text-left" onClick={copy} aria-label={`${t.copyCodeFor(a.issuer)} ${code}`}>
+        <CodeTiles code={code} urgent={urgent} />
+        {urgent && passed <= 0 ? (
+          <span className="pb-1 text-right text-[11px] leading-tight text-muted-foreground">{t.next}<br /><span className="font-mono tabular-nums text-foreground">{formatCode(a.next_code)}</span></span>
+        ) : (
+          <Copy className="mb-2 size-4 shrink-0 text-muted-foreground/60" />
+        )}
+      </button>
+    </li>
+  );
+}
+
+/** 密碼鎖轉輪：每一位數字一格，換碼時逐位往上滾 */
+function CodeTiles({ code, urgent }: { code: string; urgent: boolean }) {
+  const half = code.length === 8 ? 4 : 3;
+  return (
+    <div className="mt-2 flex items-center font-mono" aria-label={code}>
+      {code.split("").map((d, i) => (
+        <span key={i} className={cn("flex", i === half && "ml-2")}>
+          <span
+            key={`${code}-${i}`}
+            className={cn(
+              "tumble mr-1 flex h-11 items-center justify-center rounded-lg border border-tile-edge bg-tile font-semibold tabular-nums shadow-[inset_0_-2px_0_rgba(0,0,0,0.06)]",
+              code.length > 6 ? "w-[28px] text-[19px]" : "w-[32px] text-[22px]",
+              urgent ? "text-destructive" : "text-foreground",
+            )}
+            style={{ animationDelay: `${i * 35}ms` }}
+          >
+            {d}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Ring({ remaining, period, urgent }: { remaining: number; period: number; urgent: boolean }) {
+  const r = 15, c = 2 * Math.PI * r;
+  return (
+    <div className="relative size-10 shrink-0">
+      <svg viewBox="0 0 36 36" className="size-10 -rotate-90">
+        <circle cx="18" cy="18" r={r} fill="none" strokeWidth="3" className="stroke-muted" />
+        <circle cx="18" cy="18" r={r} fill="none" strokeWidth="3" strokeLinecap="round"
+          className={cn("transition-[stroke-dashoffset] duration-1000 ease-linear", urgent ? "stroke-destructive" : "stroke-brass")}
+          strokeDasharray={c} strokeDashoffset={c * (1 - remaining / period)} />
+      </svg>
+      <span className={cn("absolute inset-0 flex items-center justify-center text-xs font-semibold tabular-nums", urgent ? "text-destructive" : "text-muted-foreground")}>{remaining}</span>
+    </div>
+  );
+}
+
+// 和墨藍／黃銅協調的低飽和色
+const COLORS = ["bg-[#2f4f7f]", "bg-[#2e6f68]", "bg-[#7a4a6e]", "bg-[#9a6a24]", "bg-[#55703d]", "bg-[#8a4b3a]", "bg-[#4b5e8c]", "bg-[#3e6a86]"];
+
+export function Avatar({ name }: { name: string }) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return (
+    <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl font-display text-lg font-bold text-white", COLORS[h % COLORS.length])}>
+      {(name.trim()[0] || "?").toUpperCase()}
+    </div>
+  );
+}

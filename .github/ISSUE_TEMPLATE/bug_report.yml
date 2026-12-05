@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: please use a private report instead (see SECURITY.md). Never paste tokens, root secrets, otpauth links or QR codes here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The "version" field from https://<your-instance>/healthz, or the commit you deployed.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Web app (desktop browser)
+        - Web app (iPhone / iPad)
+        - Web app (Android)
+        - MCP client
+        - REST API
+        - Deploy / setup
+        - Scripts
+  - type: textarea
+    id: env
+    attributes:
+      label: Browser, OS, MCP client
+      description: For example "Safari, iOS 26.1, added to home screen" or "Claude Code 2.x".
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: From the browser console or `wrangler tail`. Remove anything secret.
+      render: text

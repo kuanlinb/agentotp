@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { decryptSecret, encryptSecret } from "../../worker/lib/crypto";
+import { findAccount, ipKey } from "../../worker/lib/core";
+import { csvCell } from "../../worker/lib/csv";
+import type { Env } from "../../worker/env";
+
+const key = (seed: number) => Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 7 + seed) & 255)).toString("base64");
+const env = (current: string, keys: Record<string, string>) => ({ ENC_KEYS: JSON.stringify(keys), ENC_KEY_CURRENT: current }) as unknown as Env;
+
+describe("crypto", () => {
+  const e = env("1", { "1": key(1) });
+  it("round-trips", async () => {
+    const enc = await encryptSecret(e, "acc1", "userA", "JBSWY3DPEHPK3PXP");
+    expect(await decryptSecret(e, { id: "acc1", owner_id: "userA", ...enc })).toBe("JBSWY3DPEHPK3PXP");
+  });
+  it("AAD binds account id and owner (moving ciphertext fails)", async () => {
+    const enc = await encryptSecret(e, "acc1", "userA", "SECRET");
+    await expect(decryptSecret(e, { id: "acc2", owner_id: "userA", ...enc })).rejects.toThrow();
+    await expect(decryptSecret(e, { id: "acc1", owner_id: "userB", ...enc })).rejects.toThrow();
+  });
+  it("random IV every time", async () => {
+    const a = await encryptSecret(e, "x", "u", "S");
+    const b = await encryptSecret(e, "x", "u", "S");
+    expect(a.iv).not.toBe(b.iv);
+    expect(a.secret_ct).not.toBe(b.secret_ct);
+  });
+  it("old key version still decrypts after rotation", async () => {
+    const old = await encryptSecret(e, "acc1", "u", "OLD");
+    const rotated = env("2", { "1": key(1), "2": key(2) });
+    expect(await decryptSecret(rotated, { id: "acc1", owner_id: "u", ...old })).toBe("OLD");
+    expect((await encryptSecret(rotated, "acc2", "u", "NEW")).key_version).toBe("2");
+  });
+  it("missing key version is an error", async () => {
+    const enc = await encryptSecret(e, "acc1", "u", "S");
+    await expect(decryptSecret(env("9", { "9": key(9) }), { id: "acc1", owner_id: "u", ...enc })).rejects.toThrow();
+  });
+});
+
+describe("findAccount", () => {
+  const list = [
+    { id: "a1", issuer: "GitHub", label: "work" },
+    { id: "a2", issuer: "GitHub", label: "personal" },
+    { id: "a3", issuer: "Google", label: "me@gmail.com" },
+  ];
+  it("by id, exact label, partial match", () => {
+    expect(findAccount(list, "a3").id).toBe("a3");
+    expect(findAccount(list, "PERSONAL").id).toBe("a2");
+    expect(findAccount(list, "gmail").id).toBe("a3");
+  });
+  it("ambiguous and not found", () => {
+    expect(() => findAccount(list, "git")).toThrow(/matches several/);
+    expect(() => findAccount(list, "nope")).toThrow(/No account matches/);
+    expect(() => findAccount(list, "  ")).toThrow();
+  });
+});
+
+describe("ipKey", () => {
+  it("IPv4 unchanged, IPv6 grouped by /64", () => {
+    expect(ipKey("1.2.3.4")).toBe("1.2.3.4");
+    expect(ipKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe(ipKey("2001:db8:1:2:1:1:1:1"));
+    expect(ipKey("2001:db8:1:2::1")).not.toBe(ipKey("2001:db8:1:3::1"));
+  });
+});
+
+describe("csvCell", () => {
+  it("neutralises formulas and quotes", () => {
+    expect(csvCell("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
+    expect(csvCell("\t=1")).toBe("'\t=1");
+    expect(csvCell('a,"b"')).toBe('"a,""b"""');
+    expect(csvCell("line\nbreak")).toBe('"line\nbreak"');
+    expect(csvCell(null)).toBe("");
+    expect(csvCell("plain")).toBe("plain");
+  });
+});

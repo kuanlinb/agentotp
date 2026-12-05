@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and versions follow [Semantic Versioning](https://semver.org/). The running version is shown at `/healthz`.
+
+## [Unreleased]
+
+### Security
+- Removing a passkey now signs out the sessions that signed in with it (for example a lost phone). Sessions
+  created before this version did not record their passkey, so removing any passkey signs those out too, except
+  the current one. Needs migration `0005_session_passkey.sql`.
+- Unsharing an account now revokes the grantee's "don't ask again" grants and pending approvals for it, so a
+  later re-share asks the owner again.
+- Without a root secret (`AGENTOTP_SECRET`, or legacy `ENC_KEYS`) every API, sign-in, MCP and OAuth route now
+  returns 503 `no_root_secret` instead of running with a guessable login-signing key. `/healthz`, `/auth/setup/*`
+  and the static app still load.
+- Push subscriptions are accepted only for the browser push services (Google, Mozilla, Apple, Microsoft), so a
+  signed-in user cannot make the Worker POST to any URL. A subscription moved from another user is logged.
+- The login challenge signature is compared in constant time.
+- Key rotation: the admin key panel now counts the stored push key, so the old secret is not removed while push
+  still depends on it. Accounts whose key is no longer configured are reported instead of stalling the
+  re-encryption, and a damaged row is skipped instead of failing the whole batch.
+- `scripts/offline-decrypt.mjs` no longer shows the backup passphrase as you type, and refuses backups whose key
+  settings are outside the range the web app accepts.
+- New activity-log events: `invite.revoke`, `session.revoke_others`, `push.add`, `push.remove`.
+
+### Changed
+- `scripts/gen-secrets.mjs` now generates `AGENTOTP_SECRET` (and an optional `VAPID_SUBJECT`) instead of the
+  legacy `ENC_KEYS`, and refuses to overwrite an existing file.
+- THREAT_MODEL.md: corrected the cookie-key derivation and the `/setup` claim rules, and documented that a user an
+  account is shared with can add it to their own AI connections. READMEs no longer mention dark mode.
+
+### Added
+- Open-source packaging: Apache-2.0 license, security policy and `/.well-known/security.txt`, contributing guide,
+  code of conduct, issue and PR templates, English and Traditional Chinese READMEs, English threat model.
+- Deploy to Cloudflare button. The public `wrangler.jsonc` has no account-specific ids; `npm run deploy` creates
+  D1 and KV on the first run and applies migrations.
+- `scripts/deploy.mjs` with an optional, gitignored `wrangler.prod.jsonc` overlay for existing instances;
+  `docs/deploy.md`; binding descriptions in `package.json`; `.dev.vars.example`.
+- Dependabot and CodeQL.
+
+### Changed
+- Renamed from Authbox to AgentOTP. The root secret is now `AGENTOTP_SECRET` (and `AGENTOTP_SECRET_PREVIOUS`); the
+  old `AUTHBOX_SECRET` names keep working, and if both are set the old one still decrypts existing data. Cookie
+  names, `abx_` tokens, key derivation and the backup file format are unchanged, so existing data, sessions, tokens
+  and backups keep working.
+- Remote scripts (`bootstrap.mjs`, `backup.mjs`, `cleanup-after-test.sh`) read the instance URL and database from the
+  overlay or the `ORIGIN` environment variable instead of a hard-coded deployment.
+- `tests/e2e.mjs` also accepts the target URL from `E2E_BASE`.
+
+## [2.1.0] - 2026-11-02
+
+First version prepared for public release.
+
+### Added
+- Passkey-only web app (PWA) with invites, per-user vaults, sharing, QR scan / screenshot / paste / manual import,
+  Google Authenticator export import, English and Traditional Chinese.
+- One root secret (`AGENTOTP_SECRET`) with HKDF-derived keys, first-run `/setup` and break-glass `/recover`.
+  Deployments that use `ENC_KEYS` keep working.
+- Remote MCP (`2026-07-28` plus the legacy handshake) with OAuth, `abx_` tokens and REST. `pending_approval` is a
+  normal result with `retry_after_seconds`; `reason`, `wait_seconds` and `min_validity_seconds` parameters.
+- Approvals by push notification, time-boxed and "always" grants, per-connection "always ask", notify on access.
+- Encrypted backup and restore, Google Authenticator and `otpauth://` export, offline decrypt script, root-secret
+  rotation with rekey.
+- Admin tools: users, roles, invite expiry, instance health and `/healthz`.
+- OAuth consent state in an encrypted cookie, so `/authorize` does not write to D1.
+- Unit tests, a portable e2e runner and CI.
+
+### Fixed
+- Push subscriptions are only removed on 404/410; other push errors are recorded instead of silently dropping devices.
+- Notification clicks only open same-origin URLs.
+
+[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/kuanlinb/agentotp/releases/tag/v2.1.0

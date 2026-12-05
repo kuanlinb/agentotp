@@ -1,0 +1,17 @@
+{
+  "format": "authbox-backup",
+  "version": 1,
+  "created_at": "2026-11-02T00:00:00.000Z",
+  "count": 1,
+  "kdf": {
+    "name": "PBKDF2",
+    "hash": "SHA-256",
+    "iterations": 100000,
+    "salt": "xTxk6MVljv6qOdOHuLFO7g=="
+  },
+  "cipher": {
+    "name": "AES-GCM",
+    "iv": "xTG7IebG1+H0pmXD"
+  },
+  "data": "mJAXaEhosMNs+x9JHSolWOIaQlkP5MyqhsC0JIiel8c2D3cQIrFc24obaexHDLztqtVHR5A2FiPoHuy5hl0QL3n0/y1NaxpdvmqSn4jGLXnw1pko5EAkA4IMkL51mksQh03NLWrv4MfA8ZmWoY6jzn0iYwZrcl7kPLnO+Usw6ZlDT19EDy4="
+}

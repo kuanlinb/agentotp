@@ -1,0 +1,4 @@
+mcp>=2.3
+pyotp>=2.9
+http_ece>=1.2
+cryptography>=42

@@ -1,0 +1,13 @@
+*.secrets.json
+.dev.secrets.json
+.dev.vars
+.venv/
+.wrangler/
+dist/
+node_modules/
+playwright-report/
+test-results/
+
+# Owner-specific deploy config (see wrangler.prod.example.jsonc)
+wrangler.prod.jsonc
+wrangler.prod.generated.json
