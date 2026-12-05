@@ -35,7 +35,7 @@
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
-    "@cloudflare/workers-oauth-provider": "1.2.4",
+    "@cloudflare/workers-oauth-provider": "1.4.0",
     "@fontsource-variable/bricolage-grotesque": "5.3.0",
     "@fontsource-variable/martian-mono": "5.3.0",
     "@simplewebauthn/browser": "14.0.0",
@@ -56,8 +56,8 @@
     "zxing-wasm": "3.1.6"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.67.0",
-    "@cloudflare/workers-types": "5.20261102.1",
+    "@cloudflare/vite-plugin": "1.70.2",
+    "@cloudflare/workers-types": "5.20261201.1",
     "@playwright/test": "1.64.1",
     "@tailwindcss/vite": "4.3.3",
     "@types/qrcode": "1.5.6",
@@ -70,6 +70,6 @@
     "vite": "8.3.5",
     "vite-plugin-pwa": "2.0.0",
     "vitest": "5.0.5",
-    "wrangler": "4.156.1"
+    "wrangler": "4.170.0"
   }
 }
