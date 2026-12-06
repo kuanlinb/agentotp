@@ -27,6 +27,19 @@ describe("root secret", () => {
     expect(() => decodeSecret("abcd")).toThrow();
     expect(() => decodeSecret("not a key!!")).toThrow();
   });
+  it("accepts a password-manager password of 43+ letters and digits, same bytes as the Node scripts", () => {
+    const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    for (const n of [43, 44, 45, 46, 47, 48, 49, 60, 61, 100]) {
+      for (let k = 0; k < 20; k++) {
+        const pw = Array.from({ length: n }, (_, i) => A[(i * 7 + k * 13 + n) % 62]).join("");
+        const ours = Buffer.from(decodeSecret(pw));
+        expect(ours.length).toBeGreaterThanOrEqual(32);
+        // scripts/offline-decrypt.mjs decodes with Buffer.from(s, "base64")
+        expect(ours.equals(Buffer.from(pw, "base64"))).toBe(true);
+      }
+    }
+    expect(() => decodeSecret("A".repeat(42))).toThrow(/too short/);
+  });
   it("setup proof is HMAC of the nonce with the derived key", async () => {
     const key = Buffer.from(hkdfSync("sha256", Buffer.from(ROOT, "base64url"), "authbox/v1", "setup-proof", 32));
     expect(await setupProof(ROOT, "n.1.s")).toBe(createHmac("sha256", key).update("n.1.s").digest("base64url"));

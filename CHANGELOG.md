@@ -5,7 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
+### Fixed
+- A root secret made by a password manager (43 or more letters and digits) now works at any length. Before, some
+  lengths (45, 49, …) failed on the setup page; the Node scripts already read them, and still get the same key.
+
 ### Changed
+- The deploy page, READMEs and `docs/deploy.md` suggest a password-manager password as the root secret and give a
+  Windows PowerShell command next to `openssl`.
 - After you allow a request, the message now says that an AI still waiting gets the code right away; before, it
   said the AI would only get it on its next call.
 

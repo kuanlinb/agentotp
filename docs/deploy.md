@@ -8,13 +8,18 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 
 ## Option 1: Deploy to Cloudflare button
 
-1. Generate the root secret and save it in your password manager **first**:
+1. Make the root secret and save it in your password manager **first**. Any of these works:
 
-   ```bash
-   openssl rand -base64 32
-   ```
+   - **Password manager (easiest):** generate a password of at least 43 letters and digits, with symbols turned off,
+     and save it as a new item.
+   - **macOS or Linux:** `openssl rand -base64 32`
+   - **Windows PowerShell:**
 
-   No OpenSSL? In a browser console: `btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))`.
+     ```powershell
+     $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+     ```
+
+   - **A browser console:** `btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))`
 
 2. Click the button in the [README](../README.md#deploy). Cloudflare:
    - copies the repository into your GitHub or GitLab account,
@@ -55,7 +60,7 @@ and reload; nothing is stored until setup succeeds.
 
 | Name | Kind | Required | Meaning |
 |---|---|---|---|
-| `AGENTOTP_SECRET` | secret | yes | Root secret, ≥ 32 bytes, base64 or hex. All keys are derived from it. Instances set up before the rename may keep the old name `AUTHBOX_SECRET`. |
+| `AGENTOTP_SECRET` | secret | yes | Root secret, ≥ 32 bytes, base64 or hex; a password of 43 or more letters and digits also works. All keys are derived from it. Instances set up before the rename may keep the old name `AUTHBOX_SECRET`. |
 | `ORIGIN` | var | no | Fix the instance URL, e.g. `https://2fa.example.com`. Without it, the URL `/setup` was completed on is used. |
 | `RP_ID` | var | no | Passkey domain. Defaults to the host of `ORIGIN`. |
 | `RP_NAME` | var | no | Name in passkey prompts. Default `AgentOTP`. |
