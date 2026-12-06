@@ -11,9 +11,34 @@ agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 Agent
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
-> **按下去之前先準備好：** 部署頁面會問一個 secret，`AGENTOTP_SECRET`，也就是根金鑰。請用密碼管理器產生一組
-> 43 個字元以上、只有英文字母和數字的密碼（把符號關掉），存好之後貼進去（[其他產生方式（英文）](docs/deploy.md#option-1-deploy-to-cloudflare-button)）。
-> 部署完成後打開你的新網站，再貼一次同一把金鑰，就會成為管理員。
+**按下去之前，先準備好根金鑰。** 部署頁面會在 `AGENTOTP_SECRET` 欄位問你要它；部署完成後，你要在新網站上再貼一次，
+才會成為管理員。請把它存進密碼管理器：弄丟的話，保險箱裡的驗證碼就解不開了。
+
+<details>
+<summary><b>四種產生方式：</b>用瀏覽器、在 Mac 上、在 Windows 上，或用密碼管理器</summary>
+
+選一種就好，每一種都會產生 32 個隨機 bytes。產生之後，先存進密碼管理器的新項目，再貼到部署頁面的 `AGENTOTP_SECRET` 欄位。
+
+1. **用瀏覽器（最簡單）：** 打開[產生器網頁](https://kuanlinb.github.io/agentotp/secret/)，按「複製」。金鑰在你的瀏覽器裡產生，網頁不會傳送任何資料（[原始碼](docs/secret/)）。
+2. **在 Mac 上：** 按 <kbd>Cmd</kbd>+<kbd>空白鍵</kbd>，輸入 `Terminal`（終端機），按 <kbd>Return</kbd>。貼上下面這一行，再按 <kbd>Return</kbd>。
+   畫面上不會顯示任何東西，金鑰已經在剪貼簿裡了。
+
+   ```bash
+   openssl rand -base64 32 | pbcopy
+   ```
+
+3. **在 Windows 上：** 按 <kbd>Windows</kbd> 鍵，輸入 `PowerShell`，按 <kbd>Enter</kbd>。按右鍵貼上下面這一行，再按 <kbd>Enter</kbd>。
+   畫面上不會顯示任何東西，金鑰已經在剪貼簿裡了。
+
+   ```powershell
+   $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
+   ```
+
+4. **用密碼管理器：** 新增一組 43 個字元以上、只有英文字母和數字的密碼（把符號關掉）。
+
+Linux 可以用 `openssl rand -base64 32`，會直接印出一組。
+
+</details>
 
 [English](README.md) · [部署說明（英文）](docs/deploy.md) · [威脅模型（英文）](THREAT_MODEL.md) · [備份與換金鑰（英文）](docs/backup.md) · [資安回報](SECURITY.md)
 
@@ -85,7 +110,7 @@ curl -H "Authorization: Bearer abx_..." \
 
 詳細步驟在 [docs/deploy.md](docs/deploy.md)。簡單版：
 
-1. 按上面的 **Deploy to Cloudflare**。Cloudflare 會把程式碼複製到你的 GitHub 帳號、建好 D1 資料庫和 KV，然後只問一個 secret：`AGENTOTP_SECRET`。最簡單的做法是用密碼管理器產生一組 43 個字元以上、只有英文字母和數字的密碼（把符號關掉），存好再貼上；用 `openssl rand -base64 32` 產生也可以。**這把根金鑰一定要另外存進密碼管理器。**
+1. 按上面的 **Deploy to Cloudflare**。Cloudflare 會把程式碼複製到你的 GitHub 帳號、建好 D1 資料庫和 KV，然後只問一個 secret：`AGENTOTP_SECRET`。四種產生方式列在上面部署按鈕的下方。**這把根金鑰一定要另外存進密碼管理器。**
 2. 打開 `https://<Worker 名稱>.<你的子網域>.workers.dev/`，在設定頁貼上根金鑰，再建立你的 Passkey。根金鑰只在瀏覽器裡使用，送出去的只有 HMAC 證明。
 3. 在「設定」邀請其他人，在「AI 連線」頁連接 agent。
 

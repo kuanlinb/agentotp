@@ -20,7 +20,7 @@
   "cloudflare": {
     "bindings": {
       "AGENTOTP_SECRET": {
-        "description": "Root secret. Easiest: have your password manager generate a password of **at least 43 letters and digits, no symbols**, save it there, and paste it here. `openssl rand -base64 32` also works ([more ways](https://github.com/kuanlinb/agentotp/blob/main/docs/deploy.md#option-1-deploy-to-cloudflare-button)). **Keep a copy**: every key in the vault is derived from it, and you paste it once at `/setup` to claim the instance."
+        "description": "Root secret: make it before you deploy. Easiest: open https://kuanlinb.github.io/agentotp/secret/ and press Copy. Prefer your own computer? Mac: `openssl rand -base64 32 | pbcopy` in Terminal. Windows and other ways: [step-by-step guide](https://github.com/kuanlinb/agentotp/blob/main/docs/deploy.md#option-1-deploy-to-cloudflare-button). **Save it in your password manager**, paste it here, and paste it once more on your new site to become its admin."
       },
       "DB": {
         "description": "D1 database for users, encrypted TOTP secrets, connections and the audit log. Created automatically."

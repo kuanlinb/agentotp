@@ -12,6 +12,11 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 ### Changed
 - The deploy page, READMEs and `docs/deploy.md` suggest a password-manager password as the root secret and give a
   Windows PowerShell command next to `openssl`.
+
+### Added
+- A root-secret generator page (`docs/secret/`, served by GitHub Pages) that makes the secret in the browser and sends
+  nothing. Right under the deploy button, the READMEs now list four ways to make the secret: that page, a Mac
+  Terminal command, a Windows PowerShell command, or a password manager, each with step-by-step instructions.
 - After you allow a request, the message now says that an AI still waiting gets the code right away; before, it
   said the AI would only get it on its next call.
 

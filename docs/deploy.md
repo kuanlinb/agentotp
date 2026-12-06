@@ -8,18 +8,30 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 
 ## Option 1: Deploy to Cloudflare button
 
-1. Make the root secret and save it in your password manager **first**. Any of these works:
+1. Make the root secret and save it in your password manager **first**. Pick one of these; each makes 32 random
+   bytes.
 
-   - **Password manager (easiest):** generate a password of at least 43 letters and digits, with symbols turned off,
-     and save it as a new item.
-   - **macOS or Linux:** `openssl rand -base64 32`
-   - **Windows PowerShell:**
+   - **In your browser (easiest):** open [the generator page](https://kuanlinb.github.io/agentotp/secret/) and press **Copy**. The secret is made in your
+     browser with `crypto.getRandomValues`, and the page sends nothing ([source](secret/)).
+   - **On a Mac:** press Cmd+Space, type `Terminal`, press Return, then paste this line and press Return. Nothing is
+     shown; the secret is now on your clipboard.
 
-     ```powershell
-     $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+     ```bash
+     openssl rand -base64 32 | pbcopy
      ```
 
-   - **A browser console:** `btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))`
+   - **On Windows:** press the Windows key, type `PowerShell`, press Enter, then paste this line (right-click) and
+     press Enter. Nothing is shown; the secret is now on your clipboard.
+
+     ```powershell
+     $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
+     ```
+
+   - **On Linux:** `openssl rand -base64 32` prints one.
+   - **With your password manager:** create a new password of at least 43 characters with only letters and digits
+     (turn symbols off).
+
+   Paste it into a new password-manager item before you go on.
 
 2. Click the button in the [README](../README.md#deploy). Cloudflare:
    - copies the repository into your GitHub or GitLab account,

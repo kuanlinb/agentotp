@@ -1,7 +1,8 @@
 # Worker secrets. The Deploy to Cloudflare button asks for every key listed here.
 # For local development run `npm run dev:setup` instead: it writes .dev.vars with a throwaway secret.
 #
-# Root secret: a password of at least 43 letters and digits (symbols off) from your password manager, or
-# 32 random bytes in base64 or hex, e.g. `openssl rand -base64 32`. docs/deploy.md has a Windows command.
+# Root secret: get one from https://kuanlinb.github.io/agentotp/secret/, or use a password of at least 43 letters
+# and digits (symbols off) from your password manager, or 32 random bytes in base64 or hex, e.g.
+# `openssl rand -base64 32`. docs/deploy.md has a Windows command.
 # Keep a copy in your password manager; losing it means losing every TOTP secret in the vault.
 AGENTOTP_SECRET=
