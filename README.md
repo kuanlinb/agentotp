@@ -64,13 +64,13 @@ explained](docs/deploy.md#the-cloudflare-page-field-by-field). If the deploy fai
 
 **3. Open your site and become its admin.** When the build finishes, Cloudflare stays on the build log. Near its end,
 in a box of `====`, it says **AgentOTP is deployed** and gives your address,
-`https://<name>.<your-subdomain>.workers.dev`. Open it on the device where you can paste the root secret (the computer
+`https://<name>.<your-subdomain>.workers.dev`, where `<name>` is the Worker name from Cloudflare's page. Open it on the device where you can paste the root secret (the computer
 you are on is fine), paste it, and create your passkey. Nobody else can do this step before you: without the root
-secret the setup page refuses. Want your own domain instead? Set it up before this
+secret the setup page refuses. Want your own domain instead? It has to be a domain on your Cloudflare account; set it up before this
 step ([custom domain](docs/deploy.md#custom-domain)); passkeys are bound to the address you set up on.
 
 **4. Add your phone, install the app and turn on notifications.** If you set up on a computer, open **Settings → Passkey → Add
-your phone** there and scan the QR code with the phone you will approve with, and it gets its own passkey. iPhone (iOS 16.4 or later): in Safari, Share → Add to Home Screen,
+your phone** there and scan the QR code with the phone you will approve with, and it gets its own passkey. iPhone (iOS 16.4 or later): in Safari, Share (on iOS 26, tap ⋯ first) → Add to Home Screen,
 then open AgentOTP from the home screen and turn on notifications in its Settings tab. Android and desktop: use the browser's
 install button.
 

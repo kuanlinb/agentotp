@@ -2,7 +2,7 @@ import { defineMessages } from ".";
 
 export const loginMsgs = defineMessages({
   en: {
-    notSignedIn: "Sign-in failed. If you haven't registered yet, open the invite link from your admin to create a passkey first, then sign in here.",
+    notSignedIn: "Sign-in didn't finish: the passkey window was closed, or this device has no passkey for this site. Press the button above to retry. New here? Open your invite link first to create a passkey.",
     loginFailed: "Sign-in failed. Please try again",
     tagline1: "Your two-step verification vault",
     tagline2: "You can see your codes, and AI can safely get them too",
@@ -19,12 +19,12 @@ export const loginMsgs = defineMessages({
     firstDescD: " in the link too.",
     otherDevice: "Already set up on a computer?",
     otherDeviceDesc: "On the computer, open Settings → Passkey → Add your phone. Scan the QR code with this phone's camera, and this phone gets its own passkey.",
-    iphoneSteps: "On iPhone, after you sign in: tap Share in Safari, then Add to Home Screen. Open it from the Home Screen and turn on notifications in AgentOTP's Settings tab (iOS 16.4 or later).",
+    iphoneSteps: "On iPhone, after you sign in: tap Share in Safari (on iOS 26, tap ⋯ first), then Add to Home Screen. Open it from the Home Screen and turn on notifications in AgentOTP's Settings tab (iOS 16.4 or later).",
     lostPasskey: "Lost your phone or passkey? Ask your admin for a sign-in recovery link. Your accounts are kept.",
     adminRecover: "Are you the admin? Recover with your root secret",
   },
   "zh-Hant": {
-    notSignedIn: "沒有登入成功。還沒註冊的話，請先打開管理員傳給你的邀請連結建立 Passkey，之後才能從這裡登入。",
+    notSignedIn: "沒有完成登入：Passkey 視窗被關掉了，或這台裝置沒有這個網站的 Passkey。再按一次上面的按鈕試試。第一次使用的話，請先打開邀請連結建立 Passkey。",
     loginFailed: "登入失敗，請再試一次",
     tagline1: "你的兩步驟驗證碼保險箱",
     tagline2: "人可以看，AI 也能安全地拿",
@@ -41,7 +41,7 @@ export const loginMsgs = defineMessages({
     firstDescD: " 後面那一長串也要一起貼上。",
     otherDevice: "已經在電腦上設定好了？",
     otherDeviceDesc: "在電腦上打開「設定」→「Passkey」→「加入手機」，用這支手機的相機掃 QR code，手機就會有自己的 Passkey。",
-    iphoneSteps: "iPhone 登入後：點 Safari 的「分享」，選「加入主畫面」，再從主畫面打開，到 AgentOTP 的「設定」分頁開啟通知（需要 iOS 16.4 以上）。",
+    iphoneSteps: "iPhone 登入後：點 Safari 的「分享」（iOS 26 要先點「⋯」），選「加入主畫面」，再從主畫面打開，到 AgentOTP 的「設定」分頁開啟通知（需要 iOS 16.4 以上）。",
     lostPasskey: "手機或 Passkey 不見了？請管理員傳「復原登入連結」給你，帳號資料都還在。",
     adminRecover: "你是管理員？用根金鑰找回",
   },

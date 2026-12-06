@@ -152,7 +152,7 @@ export function SettingsPage() {
               {busy === "addkey" ? <Loader2 className="animate-spin" /> : <Plus />} {t.addPasskey}
             </Button>
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">{t.passkeyHelp}</p>
+          <p className="mt-2 text-xs text-muted-foreground">{isPhoneUa() ? t.passkeyHelpPhone : t.passkeyHelp}</p>
           <p className="mt-2 text-xs text-muted-foreground">
             {t.lostAll}
             {me?.role === "admin" && <> {t.lostAllAdmin} <a href="/recover" className="underline underline-offset-4 hover:text-foreground">{t.recoverLink}</a></>}
@@ -160,7 +160,7 @@ export function SettingsPage() {
           <PhoneSetupDialog open={phoneOpen} onOpenChange={setPhoneOpen} onAdded={() => { load().catch(() => {}); }} />
         </Section>
 
-        <Section icon={MonitorSmartphone} title={t.sessionsTitle} collapsible>
+        <Section icon={MonitorSmartphone} title={t.sessionsTitle} desc={t.sessionsDesc} collapsible>
           <ul className="space-y-2">
             {sessions.map((s) => (
               <li key={s.id} className="rounded-xl border px-3 py-2.5 text-sm">

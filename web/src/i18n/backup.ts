@@ -3,7 +3,7 @@ import { defineMessages } from ".";
 export const backupMsgs = defineMessages({
   en: {
     title: "Backup",
-    desc: "Use \"Download encrypted backup\" to keep a copy outside this site. Use the Google Authenticator export only to move accounts there. Plain text isn't encrypted, so avoid it. Only accounts you own are included.",
+    desc: "Use \"Download encrypted backup\" to keep a copy outside this site. Use the Google Authenticator export only to move accounts there. Plain text isn't encrypted, so avoid it. Only accounts you own are included. To restore a backup, go to the vault → Add account → Backup file.",
     encrypted: "Download encrypted backup",
     ga: "Export to Google Authenticator",
     text: "Download as plain text",
@@ -58,7 +58,7 @@ export const backupMsgs = defineMessages({
   },
   "zh-Hant": {
     title: "備份",
-    desc: "建議按「下載加密備份」，在網站以外留一份。要把帳號搬到 Google Authenticator 才用第二個；純文字沒有加密，盡量別用。只包含你自己的帳號。",
+    desc: "建議按「下載加密備份」，在網站以外留一份。要把帳號搬到 Google Authenticator 才用第二個；純文字沒有加密，盡量別用。只包含你自己的帳號。要還原備份，到保險箱按「新增帳號」→「備份檔」。",
     encrypted: "下載加密備份",
     ga: "匯出到 Google Authenticator",
     text: "下載成純文字",

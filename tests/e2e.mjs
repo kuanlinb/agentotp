@@ -369,7 +369,8 @@ try {
     check("handled approval requests leave the needs-attention filter", !problems.some((e) => e.event === "approval.request"),
       problems.filter((e) => e.event === "approval.request").length + " left");
     const all = (await inPage(alice.page, "GET", "/app-api/audit")).body.entries.filter((e) => e.event === "approval.request");
-    check("handled approval requests are no longer marked as waiting", all.length > 0 && all.every((e) => e.still_pending === 0), JSON.stringify(all.map((e) => e.still_pending)));
+    check("handled approval requests show what happened (approved or denied)", all.length > 0 && all.every((e) => ["consumed", "approved", "denied"].includes(e.request_state)) && all.some((e) => e.request_state === "denied"),
+      JSON.stringify(all.map((e) => e.request_state)));
   }
   check("denied AI is told to stop and tell the user", /Do not retry/.test(r.body?.message) && /Tell the user/.test(r.body?.message), r.body?.message);
 

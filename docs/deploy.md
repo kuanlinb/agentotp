@@ -50,13 +50,14 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
    [custom domain](#custom-domain) before this step if you want one.
 
 4. Add your phone: if you set up on a computer, open **Settings → Passkey → Add your phone** there; scanning its QR
-   code with the phone gives the phone its own passkey (the link works once, for 10 minutes). Install the app: on iPhone (iOS 16.4 or later), Safari → Share → Add to Home Screen, then open it from the home
+   code with the phone gives the phone its own passkey (the link works once, for 10 minutes). Install the app: on iPhone (iOS 16.4 or later), Safari → Share (on iOS 26, tap ⋯ first) → Add to Home Screen, then open it from the home
    screen and turn on notifications in Settings inside the app. On Android and desktop, the browser's install button.
 
 ### The Cloudflare page, field by field
 
 | On the page | What to do |
 |---|---|
+| Worker name (project name) | Becomes the start of your address: `https://<name>.<your-subdomain>.workers.dev`. Keep `agentotp` or pick your own. |
 | Git account, repository name | Keep the suggested name, unless a repository with that name already exists in your account (for example a fork of AgentOTP). Then pick another name. |
 | Create private Git repository | Either is fine; the repository holds no secrets. Private keeps your copy to yourself. |
 | KV namespace "Select KV namespace: new", D1 database "Select D1 database: new" | Leave on **new**. Cloudflare creates them. |
@@ -122,7 +123,8 @@ and reload; nothing is stored until setup succeeds.
 
 ### Custom domain
 
-Add a custom domain to the Worker in the Cloudflare dashboard (Workers & Pages → your Worker → Settings → Domains &
+The domain has to be on your Cloudflare account (its DNS managed by Cloudflare). Add it to the Worker in the
+Cloudflare dashboard (Workers & Pages → your Worker → Settings → Domains &
 Routes) **before** running setup, then open the site at that domain to do setup. The instance keeps the address setup
 was done on, so you do not need to set `ORIGIN`. If you do set it, put it under `vars` in your repository's
 `wrangler.jsonc`, not as a variable in the dashboard: the next deploy from Git replaces dashboard variables, and
@@ -155,6 +157,9 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
   `npm run deploy` applies new migrations first. It refuses to install an older version. If your copy was made before
   this workflow existed, add it once: create `.github/workflows/update.yml` in your repository with the contents of
   [ours](../.github/workflows/update.yml).
+- **GitLab, or without GitHub Actions:** in a clone of your repository, run
+  `node scripts/update-from-upstream.mjs --ref latest`, then commit and push to `main`. It does what the workflow
+  does.
 - **Your own fork:** Sync fork → Update branch on GitHub.
 - **New versions:** click **Watch → Custom → Releases** on [kuanlinb/agentotp](https://github.com/kuanlinb/agentotp)
   to get an email for each release. Your copy may also receive Dependabot pull requests copied from the upstream

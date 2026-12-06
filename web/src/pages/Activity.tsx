@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, CheckCircle2, Clock, Download, Eye, KeyRound, MapPin, ShieldAlert, User, XCircle } from "lucide-react";
+import { Bot, CheckCircle2, CircleDashed, Clock, Download, Eye, KeyRound, MapPin, ShieldAlert, TimerOff, User, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,14 +14,23 @@ import { cn } from "@/lib/utils";
 import { type ActivityEntry, deviceText, eventText, isCodeEvent, placeText } from "@/lib/activity";
 
 /** 伺服器其實還回傳了這幾個欄位，用來判斷「是不是我自己」和合併同一個要求的紀錄 */
-type Entry = ActivityEntry & { still_pending?: number | null; actor_user_id?: string | null; connection_id?: string | null; account_id?: string | null };
+type Entry = ActivityEntry & { request_state?: string | null; actor_user_id?: string | null; connection_id?: string | null; account_id?: string | null };
 
 /** 由人按下的「拒絕」：動作本身成功（outcome=ok），但意思是拒絕，不能顯示綠色勾勾 */
 const DENY_EVENTS = new Set(["approval.deny", "connection.oauth_deny"]);
-type Result = "ok" | "pending" | "denied";
+type Result = "ok" | "pending" | "denied" | "expired" | "gone";
+/** 「要求允許」看要求現在的狀態：被允許、被拒絕、過期沒人回應；要求已經清掉（30 天後）就不標結果 */
+const REQUEST_RESULT: Record<string, Result> = { pending: "pending", approved: "ok", consumed: "ok", denied: "denied", expired: "expired" };
 const resultOf = (e: Entry): Result =>
-  // 已經處理完的要求不再顯示等待中（允許或拒絕另有一筆紀錄）
-  e.outcome === "pending" ? (e.still_pending === 0 ? "ok" : "pending") : e.outcome !== "ok" || DENY_EVENTS.has(e.event) ? "denied" : "ok";
+  e.event === "approval.request" ? REQUEST_RESULT[e.request_state ?? ""] ?? "gone"
+    : e.outcome === "pending" ? "pending" : e.outcome !== "ok" || DENY_EVENTS.has(e.event) ? "denied" : "ok";
+const RESULT_ICON = { ok: CheckCircle2, pending: Clock, denied: XCircle, expired: TimerOff, gone: CircleDashed };
+const RESULT_COLOR = { ok: "text-success", pending: "text-warning", denied: "text-destructive", expired: "text-muted-foreground", gone: "text-muted-foreground/60" };
+function resultText(t: typeof activityMsgs.en, e: Entry, r: Result): string {
+  if (e.event === "approval.request") return { ok: t.reqApproved, pending: t.resultPending, denied: t.reqDenied, expired: t.reqExpired, gone: t.reqGone }[r];
+  if (DENY_EVENTS.has(e.event)) return t.outcomeDenied;
+  return r === "ok" ? t.resultOk : r === "pending" ? t.resultPending : t.resultDenied;
+}
 
 function parseDetail(e: Entry): Record<string, unknown> {
   try { return e.detail ? JSON.parse(e.detail) : {}; } catch { return {}; }
@@ -202,7 +211,7 @@ export function Row({ e, onOpen, compact = false, count = 1, names }: { e: Entry
   const { me } = useMe();
   const Icon = iconFor(e);
   const result = resultOf(e);
-  const Outcome = result === "ok" ? CheckCircle2 : result === "pending" ? Clock : XCircle;
+  const Outcome = RESULT_ICON[result];
   const place = placeText({ country: e.country, city: e.city, network: null });
   return (
     <li>
@@ -212,14 +221,13 @@ export function Row({ e, onOpen, compact = false, count = 1, names }: { e: Entry
           <Icon className="size-4" />
         </div>
         <div className="min-w-0 flex-1 text-sm">
-          <p><b className="font-semibold">{whoLabel(t, e, me?.id)}</b> {eventLabel(t, e, !compact, names)}{count > 1 ? t.times(count) : ""}</p>
+          <p><b className="font-semibold">{whoLabel(t, e, me?.id)}</b>{t.whoSep}{eventLabel(t, e, !compact, names)}{count > 1 ? t.times(count) : ""}</p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {dateTime(e.ts)}{place ? ` · ${place}` : e.ip ? ` · ${e.ip}` : ""}
           </p>
         </div>
-        <Outcome aria-hidden data-result={result} className={cn("mt-1 size-4 shrink-0",
-          result === "ok" ? "text-success" : result === "pending" ? "text-warning" : "text-destructive")} />
-        <span className="sr-only">{result === "ok" ? t.outcomeOk : result === "pending" ? t.outcomePending : t.outcomeDenied}</span>
+        <Outcome aria-hidden data-result={result} className={cn("mt-1 size-4 shrink-0", RESULT_COLOR[result])} />
+        <span className="sr-only">{resultText(t, e, result)}</span>
       </button>
     </li>
   );
@@ -236,7 +244,7 @@ export function DetailDialog({ e, onClose }: { e: Entry | null; onClose: () => v
     [t.fWho, whoLabel(t, e, me?.id)],
     [t.fWhat, eventLabel(t, e, false)],
     [t.fAccount, accountOf(e) || null],
-    [t.fResult, DENY_EVENTS.has(e.event) ? t.outcomeDenied : e.outcome === "ok" ? t.resultOk : e.outcome === "pending" ? t.resultPending : t.resultDenied],
+    [t.fResult, resultText(t, e, resultOf(e))],
     [t.fIp, e.ip],
     [t.fPlace, where || null],
     [t.fNetwork, e.network],

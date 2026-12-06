@@ -82,9 +82,12 @@ function Body({ a, onClose, onChanged }: { a: VaultAccount; onClose: () => void;
 
   const sharedIds = new Set(a.shared_with.map((s) => s.id));
 
-  // 核准和取碼通知都靠推播；這台裝置沒開就提醒，不然 AI 來要碼時根本不會知道
+  // 核准和取碼通知都靠推播；沒有任何一台裝置開著就提醒，不然 AI 來要碼時根本不會知道
+  // （手機開了就夠了：只看這台的話，在電腦上打開「先問我」會誤報）
   const checkPush = async () => {
     if (await currentSubscription().catch(() => null)) return;
+    const others = await api<{ devices: unknown[] }>("GET", "/app-api/push/devices").then((r) => r.devices.length, () => 0);
+    if (others > 0) return;
     toast.warning(t.pushMissing, {
       duration: 12000,
       action: { label: t.pushEnableNow, onClick: () => { enablePush().then(() => toast.success(t.pushEnabled), (e) => toast.error(errorMessage(e))); } },

@@ -153,7 +153,7 @@ export function findAccount<T extends { id: string; issuer: string; label: strin
   if (byId) return byId;
   const names = (list: T[]) => list.map((a) => `${a.issuer} (${a.label})`).join(", ") || "(none)";
   const matches = accounts.filter((a) => a.issuer.toLowerCase().includes(q) || a.label.toLowerCase().includes(q));
-  if (!matches.length) throw new HttpError(404, `No account matches "${query}". Available accounts: ${names(accounts)}`, "not_found");
+  if (!matches.length) throw new HttpError(404, `No account matches "${query}" among the accounts this connection may use: ${names(accounts)}. If the user has it, they can add it to this connection under AI connections.`, "not_found");
   if (matches.length === 1) return matches[0];
   const exact = matches.filter((a) => a.issuer.toLowerCase() === q || a.label.toLowerCase() === q);
   if (exact.length === 1) return exact[0];

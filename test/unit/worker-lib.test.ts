@@ -49,7 +49,7 @@ describe("findAccount", () => {
   });
   it("ambiguous and not found", () => {
     expect(() => findAccount(list, "git")).toThrow(/matches several/);
-    expect(() => findAccount(list, "nope")).toThrow(/No account matches/);
+    expect(() => findAccount(list, "nope")).toThrow(/No account matches "nope" among/);
     expect(() => findAccount(list, "  ")).toThrow();
   });
 });

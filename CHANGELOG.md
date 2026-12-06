@@ -56,7 +56,19 @@ A round of first-time-user fixes: deploying, the first sign-in, adding a phone, 
   to have them open the site.
 - After you allow a request, the message now says that an AI still waiting gets the code right away.
 - Cancelling a passkey prompt shows "cancelled" instead of a generic error.
-- Activity no longer shows a handled approval request as still waiting, and "Needs attention" drops it.
+- Cancelling the passkey prompt on the sign-in page no longer suggests you haven't registered.
+- Turning on "Ask me first" warns about notifications only when no device has them on, not just this one.
+- The API token dialog says why Create is greyed out (tick an account first).
+- The add-phone link says that closing its window cancels it; the phone's error page says so too.
+- On a phone, the passkey help no longer points to an "Add your phone" button that only computers show.
+- When an AI asks for an account its connection can't use, the message says so instead of "no account matches".
+- A failed test notification says what to do next. Settings explains the difference between passkeys, notification
+  devices and signed-in devices, and that removing a passkey signs its device out.
+- Backup settings point to where restoring is (Add account → Backup file).
+- iPhone instructions mention that on iOS 26 Share is under ⋯. After adding an iPhone that isn't on the Home Screen
+  yet, the main button no longer opens Settings, where notifications can't be turned on.
+- Activity shows what became of each approval request: approved, denied, or expired with no answer. Requests nobody
+  answered stay under "Needs attention"; handled ones leave it.
 - The "Try it" example after creating an API token uses an account the token can reach, and on Windows the script
   example uses `curl.exe`, which works in Windows PowerShell.
 - On the consent page, the "pick an account" warning shows above the buttons, where a phone can see it.

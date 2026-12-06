@@ -55,12 +55,12 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 每個欄位的說明見下方「[Cloudflare 頁面的欄位](#cloudflare-頁面的欄位)」。
 
 **3. 打開你的網站，成為管理員。** 建置完成後，Cloudflare 會停在建置紀錄的畫面。紀錄接近結尾、用 `====` 框起來的那段寫著
-「AgentOTP is deployed」和你的網址 `https://<名稱>.<你的子網域>.workers.dev`。在能貼上根金鑰的裝置上打開它（直接用現在這台電腦就可以），
-貼上根金鑰，建立 Passkey。別人搶先打開也沒用：沒有根金鑰，設定頁不會讓他繼續。想用自己的網域的話，要在這一步之前設定好
+「AgentOTP is deployed」和你的網址 `https://<名稱>.<你的子網域>.workers.dev`，`<名稱>` 就是 Cloudflare 頁面上的 Worker 名稱。在能貼上根金鑰的裝置上打開它（直接用現在這台電腦就可以），
+貼上根金鑰，建立 Passkey。別人搶先打開也沒用：沒有根金鑰，設定頁不會讓他繼續。想用自己的網域的話，那個網域要已經放在你的 Cloudflare 帳號，而且要在這一步之前設定好
 （見[部署說明的 Custom domain](docs/deploy.md#custom-domain)），因為 Passkey 會綁在你設定時用的網址上。
 
 **4. 加入手機、安裝 App、打開通知。** 如果你是在電腦上設定的，在電腦打開「設定」→「Passkey」→「加入手機」，用你要拿來核准的手機掃 QR code，
-手機就會有自己的 Passkey。iPhone（iOS 16.4 以上）：用 Safari 按「分享」→「加入主畫面」，再從主畫面打開 AgentOTP，
+手機就會有自己的 Passkey。iPhone（iOS 16.4 以上）：用 Safari 按「分享」（iOS 26 要先點「⋯」）→「加入主畫面」，再從主畫面打開 AgentOTP，
 在 App 的「設定」分頁打開通知。Android 和電腦：用瀏覽器的「安裝」按鈕。
 
 **5. 新增帳號、連接 AI。** App 裡的保險箱頁面會一步一步帶你做。
@@ -75,6 +75,7 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 
 | 頁面上的欄位 | 怎麼做 |
 |---|---|
+| Worker 名稱（專案名稱） | 會變成網址的開頭：`https://<名稱>.<你的子網域>.workers.dev`。維持 `agentotp` 或改成你要的。 |
 | Git account、repo 名稱 | 用預設名稱就好。除非你的帳號已經有同名的 repo（例如 fork 過 AgentOTP），那就換一個名字。 |
 | Create private Git repository | 勾不勾都可以，repo 裡沒有任何秘密。勾了就只有你看得到。 |
 | KV namespace、D1 database 的「new」 | 維持「new」，Cloudflare 會自動建立。 |

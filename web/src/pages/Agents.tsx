@@ -339,6 +339,7 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
           <Button className="w-full" onClick={submit} disabled={busy || (!conn && !name.trim()) || (!all && ids.size === 0)}>
             {busy && <Loader2 className="animate-spin" />}{conn ? t.save : t.createNeedsFaceId}
           </Button>
+          {!all && ids.size === 0 && <p className="text-center text-xs text-warning">{t.pickAccountFirst}</p>}
           <p className="text-center text-xs text-muted-foreground">{conn ? t.sudoEdit : t.sudoCreate}</p>
         </div>
       </DialogContent>

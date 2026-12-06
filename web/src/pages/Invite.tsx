@@ -172,7 +172,7 @@ export function AddDevicePage({ onDone }: { onDone: () => Promise<void> }) {
 
   const finish = async () => {
     await onDone();
-    navigate("/settings", true);
+    navigate(iosNeedsHome ? "/" : "/settings", true);
   };
 
   const iab = inAppBrowser();
@@ -200,7 +200,9 @@ export function AddDevicePage({ onDone }: { onDone: () => Promise<void> }) {
               <BellRing className="mt-0.5 size-5 shrink-0 text-brass" />
               <p>{iosNeedsHome ? t.deviceIosSteps : t.deviceOtherSteps}</p>
             </div>
-            <Button size="lg" onClick={finish} className="mt-8 h-14 w-full rounded-2xl text-base font-semibold">{t.deviceContinue}</Button>
+            {/* iPhone 還沒加到主畫面時，在 Safari 裡打開設定也開不了通知，所以只留次要按鈕 */}
+            <Button size="lg" variant={iosNeedsHome ? "outline" : "default"} onClick={finish}
+              className="mt-8 h-14 w-full rounded-2xl text-base font-semibold">{iosNeedsHome ? t.deviceContinueIos : t.deviceContinue}</Button>
           </>
         ) : name === null ? (
           <Loader2 className="mx-auto mt-10 size-6 animate-spin text-muted-foreground" />
