@@ -285,7 +285,7 @@ export async function issueCodeForConnection(
         if (decision.status === "quota") return { status: "denied", message: "This connection has reached today's limit of 30 approval requests. Do not retry today; tell the user." };
         return {
           status: "pending", approval_id: decision.id, retry_after: 10,
-          message: `"${account.issuer}" needs the owner's approval on their phone. A notification was sent; call again in 10 seconds with the same arguments.`,
+          message: pendingMessage(account.issuer, await hasPushDevice(env, approver), env.ORIGIN),
         };
       }
       justApproved = true;
@@ -299,6 +299,27 @@ export async function issueCodeForConnection(
     status: "ok", result, approval: justApproved ? "approved" : grantId ? "temporary_grant" : "not_required",
     waited_seconds: Math.round((Date.now() - started) / 1000),
   };
+}
+
+/** 核准人至少有一台裝置開了通知？查不到時當成沒有（寧可叫 AI 請使用者自己打開網站） */
+export async function hasPushDevice(env: Env, userId: string): Promise<boolean> {
+  try {
+    return !!(await env.DB.prepare(`SELECT 1 AS x FROM push_subs WHERE user_id = ? LIMIT 1`).bind(userId).first());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 等待核准時給 AI 的說明（只有文字，回傳欄位不變）。
+ * 核准人沒有任何裝置開通知時不能說「已送出通知」：AI 會叫使用者看手機，結果什麼都沒有。
+ */
+export function pendingMessage(issuer: string, notified: boolean, origin: string): string {
+  const retry = "call again in 10 seconds with the same arguments.";
+  return notified
+    ? `"${issuer}" needs the owner's approval on their phone. A notification was sent; ${retry}`
+    : `"${issuer}" needs the owner's approval, but the owner has no device with notifications turned on, so no notification was sent. ` +
+      `Tell the user to open ${origin} and allow the request shown at the top of the vault; then ${retry}`;
 }
 
 /** 取碼通知：同一個連線、同一個帳號，10 分鐘內最多通知一次 */
