@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-07
+
+First public release. Since 2.1.0 it closes many security gaps found in review, and sharing an account now needs
+the other user to accept.
+
+**Upgrading from 2.1.0:** this release adds migrations `0005_session_passkey.sql` and `0006_share_accept.sql`.
+`npm run deploy` applies them before the new code goes live; with a `wrangler.prod.jsonc` overlay, run
+`npm run deploy -- --migrate`. Existing shares count as accepted.
+
 ### Security
 - Removing a passkey now signs out the sessions that signed in with it (for example a lost phone). Sessions
   created before this version did not record their passkey, so removing any passkey signs those out too, except
@@ -69,6 +78,13 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
   reports no known issues; the PWA build pins `glob` 15 under `workbox-build` until workbox drops `glob` 11.
 - `scripts/gen-secrets.mjs` now generates `AGENTOTP_SECRET` (and an optional `VAPID_SUBJECT`) instead of the
   legacy `ENC_KEYS`, and refuses to overwrite an existing file.
+- Renamed from Authbox to AgentOTP. The root secret is now `AGENTOTP_SECRET` (and `AGENTOTP_SECRET_PREVIOUS`); the
+  old `AUTHBOX_SECRET` names keep working, and if both are set the old one still decrypts existing data. Cookie
+  names, `abx_` tokens, key derivation and the backup file format are unchanged, so existing data, sessions, tokens
+  and backups keep working.
+- Remote scripts (`bootstrap.mjs`, `backup.mjs`, `cleanup-after-test.sh`) read the instance URL and database from the
+  overlay or the `ORIGIN` environment variable instead of a hard-coded deployment.
+- `tests/e2e.mjs` also accepts the target URL from `E2E_BASE`.
 - Scripts run wrangler with node directly instead of through a shell (`backup.mjs` used to split its SQL on Windows),
   and create secret files with an exclusive create.
 - THREAT_MODEL.md: corrected the cookie-key derivation and the `/setup` claim rules, and documented that a user an
@@ -82,19 +98,12 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 - `scripts/deploy.mjs` with an optional, gitignored `wrangler.prod.jsonc` overlay for existing instances;
   `docs/deploy.md`; binding descriptions in `package.json`; `.dev.vars.example`.
 - Dependabot and CodeQL.
+- README demo animation (`docs/demo.gif`), recorded from a local instance with test accounts by `scripts/demo/`.
 
-### Changed
-- Renamed from Authbox to AgentOTP. The root secret is now `AGENTOTP_SECRET` (and `AGENTOTP_SECRET_PREVIOUS`); the
-  old `AUTHBOX_SECRET` names keep working, and if both are set the old one still decrypts existing data. Cookie
-  names, `abx_` tokens, key derivation and the backup file format are unchanged, so existing data, sessions, tokens
-  and backups keep working.
-- Remote scripts (`bootstrap.mjs`, `backup.mjs`, `cleanup-after-test.sh`) read the instance URL and database from the
-  overlay or the `ORIGIN` environment variable instead of a hard-coded deployment.
-- `tests/e2e.mjs` also accepts the target URL from `E2E_BASE`.
 
-## [2.1.0] - 2026-11-02
+## 2.1.0 - 2026-11-02
 
-First version prepared for public release.
+Prepared for public release but not published; the public history starts at 2.2.0.
 
 ### Added
 - Passkey-only web app (PWA) with invites, per-user vaults, sharing, QR scan / screenshot / paste / manual import,
@@ -114,5 +123,5 @@ First version prepared for public release.
 - Push subscriptions are only removed on 404/410; other push errors are recorded instead of silently dropping devices.
 - Notification clicks only open same-origin URLs.
 
-[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.1.0...HEAD
-[2.1.0]: https://github.com/kuanlinb/agentotp/releases/tag/v2.1.0
+[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/kuanlinb/agentotp/releases/tag/v2.2.0

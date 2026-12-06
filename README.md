@@ -8,6 +8,8 @@ accounts you picked, and every code they read is logged.
 
 It is a self-hosted TOTP vault on the Cloudflare Workers free plan, with a passkey-only web app for people.
 
+![An AI agent asks AgentOTP for a GitHub code with a reason, the phone shows the request, the owner allows it with a passkey, and the agent gets the code](docs/demo.gif)
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
 [繁體中文說明](README.zh-TW.md) · [Deploy guide](docs/deploy.md) · [Threat model](THREAT_MODEL.md) · [Backup and key rotation](docs/backup.md) · [Security policy](SECURITY.md)

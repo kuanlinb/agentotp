@@ -7,6 +7,8 @@ agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 Agent
 
 它是自己架的 TOTP 保險箱，跑在 Cloudflare Workers 免費方案；人用的網頁 App 只能用 Passkey 登入。
 
+![AI agent 附上理由向 AgentOTP 要 GitHub 的驗證碼，手機顯示這個請求，擁有者用 Passkey 允許後，agent 拿到驗證碼（示範畫面為英文介面）](docs/demo.gif)
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
 [English](README.md) · [部署說明（英文）](docs/deploy.md) · [威脅模型（英文）](THREAT_MODEL.md) · [備份與換金鑰（英文）](docs/backup.md) · [資安回報](SECURITY.md)
