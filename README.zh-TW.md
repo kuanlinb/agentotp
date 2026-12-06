@@ -81,7 +81,7 @@ curl -H "Authorization: Bearer abx_..." \
 
 詳細步驟在 [docs/deploy.md](docs/deploy.md)。簡單版：
 
-1. 按上面的 **Deploy to Cloudflare**。Cloudflare 會把程式碼複製到你的 GitHub 帳號、建好 D1 資料庫和 KV，然後只問一個 secret：`AGENTOTP_SECRET`（用 `openssl rand -base64 32` 產生）。**這把根金鑰一定要另外存進密碼管理器。**
+1. 按上面的 **Deploy to Cloudflare**。Cloudflare 會把程式碼複製到你的 GitHub 帳號、建好 D1 資料庫和 KV，然後只問一個 secret：`AGENTOTP_SECRET`。最簡單的做法是用密碼管理器產生一組 43 個字元以上、只有英文字母和數字的密碼（把符號關掉），存好再貼上；用 `openssl rand -base64 32` 產生也可以。**這把根金鑰一定要另外存進密碼管理器。**
 2. 打開 `https://<Worker 名稱>.<你的子網域>.workers.dev/`，在設定頁貼上根金鑰，再建立你的 Passkey。根金鑰只在瀏覽器裡使用，送出去的只有 HMAC 證明。
 3. 在「設定」邀請其他人，在「AI 連線」頁連接 agent。
 
@@ -90,7 +90,7 @@ curl -H "Authorization: Bearer abx_..." \
 ```bash
 npm ci
 npx wrangler login
-npx wrangler secret put AGENTOTP_SECRET   # 貼上 openssl rand -base64 32 的結果
+npx wrangler secret put AGENTOTP_SECRET   # 貼上根金鑰（產生方式見 docs/deploy.md）
 npm run deploy                           # 打包；第一次會建立 D1 和 KV，並套用資料表
 ```
 

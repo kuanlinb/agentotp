@@ -20,7 +20,7 @@
   "cloudflare": {
     "bindings": {
       "AGENTOTP_SECRET": {
-        "description": "Root secret, at least 32 random bytes. Generate one with `openssl rand -base64 32` and **store a copy in your password manager**: every key in the vault is encrypted with keys derived from it, and you will paste it once at `/setup` to claim the instance."
+        "description": "Root secret. Easiest: have your password manager generate a password of **at least 43 letters and digits, no symbols**, save it there, and paste it here. `openssl rand -base64 32` also works ([more ways](https://github.com/kuanlinb/agentotp/blob/main/docs/deploy.md#option-1-deploy-to-cloudflare-button)). **Keep a copy**: every key in the vault is derived from it, and you paste it once at `/setup` to claim the instance."
       },
       "DB": {
         "description": "D1 database for users, encrypted TOTP secrets, connections and the audit log. Created automatically."
