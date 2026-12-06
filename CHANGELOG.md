@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
+### Changed
+- After you allow a request, the message now says that an AI still waiting gets the code right away; before, it
+  said the AI would only get it on its next call.
+
 ## [2.2.0] - 2026-12-07
 
 First public release. Since 2.1.0 it closes many security gaps found in review, and sharing an account now needs

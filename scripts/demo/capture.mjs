@@ -66,6 +66,10 @@ try {
   if (r.status !== 201) throw new Error(`token: ${r.status} ${JSON.stringify(r.body)}`);
   const token = r.body.token;
 
+  // Start right after a 30 s TOTP step begins: the vault screen and the agent then show the same code,
+  // and it still has most of its time left
+  while ((Date.now() / 1000) % 30 > 1) await page.waitForTimeout(200);
+
   await page.reload();
   await page.getByText("GitHub").first().waitFor();
   await page.waitForTimeout(800);
