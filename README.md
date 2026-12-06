@@ -71,7 +71,7 @@ step ([custom domain](docs/deploy.md#custom-domain)); passkeys are bound to the 
 
 **4. Add your phone, install the app and turn on notifications.** If you set up on a computer, open **Settings → Passkey → Add
 your phone** there and scan the QR code with the phone you will approve with, and it gets its own passkey. iPhone (iOS 16.4 or later): in Safari, Share → Add to Home Screen,
-then open AgentOTP from the home screen and turn on notifications in Settings. Android and desktop: use the browser's
+then open AgentOTP from the home screen and turn on notifications in its Settings tab. Android and desktop: use the browser's
 install button.
 
 **5. Add your accounts and connect your AI** from the app: the vault walks you through both.

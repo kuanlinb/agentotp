@@ -48,7 +48,7 @@ export function AgentsPage() {
   const [conns, setConns] = useState<Conn[] | null>(null);
   const [accounts, setAccounts] = useState<PickableAccount[]>([]);
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
+  const [created, setCreated] = useState<{ name: string; token: string; example?: string } | null>(null);
   const [editing, setEditing] = useState<Conn | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [grants, setGrants] = useState<Grant[]>([]);
@@ -261,7 +261,7 @@ export function CopyBlock({ text, testId }: { text: string; testId?: string }) {
 }
 
 function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
-  open: boolean; conn: Conn | null; accounts: PickableAccount[]; onClose: () => void; onDone: (r?: { name: string; token: string }) => void;
+  open: boolean; conn: Conn | null; accounts: PickableAccount[]; onClose: () => void; onDone: (r?: { name: string; token: string; example?: string }) => void;
 }) {
   const t = useT(agentsMsgs);
   const [name, setName] = useState("");
@@ -294,7 +294,9 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
         onDone();
       } else {
         const r = await api<{ token: string }>("POST", "/app-api/connections", { name, all, account_ids: [...ids], expires_days: Number(expiry) });
-        onDone({ name, token: r.token });
+        // 「試試看」的例子要是這個 token 拿得到的帳號，挑名稱最短的比較好打
+        const pool = accounts.filter((a) => (all ? a.mine : ids.has(a.id))).map((a) => a.issuer).sort((x, y) => x.length - y.length);
+        onDone({ name, token: r.token, example: pool[0] });
       }
     } catch (e) {
       toast.error(errorMessage(e));
@@ -344,10 +346,11 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
   );
 }
 
-function TokenDialog({ created, example, onClose }: { created: { name: string; token: string } | null; example: string; onClose: () => void }) {
+function TokenDialog({ created, example: fallback, onClose }: { created: { name: string; token: string; example?: string } | null; example: string; onClose: () => void }) {
   const t = useT(agentsMsgs);
   if (!created) return null;
   const tok = created.token;
+  const example = created.example ?? fallback;
   const win = /Windows/.test(navigator.userAgent);
   const terminal = win ? t.terminalWin : t.terminalMac;
   // Codex 讀環境變數裡的 token（官方建議，比寫死在設定檔安全）
@@ -358,7 +361,7 @@ function TokenDialog({ created, example, onClose }: { created: { name: string; t
     { title: t.useClaudeCode, how: terminal, text: `claude mcp add --scope user --transport http agentotp ${MCP_URL} --header "Authorization: Bearer ${tok}"`, after: t.useClaudeCodeAfter(example) },
     { title: t.useCodex, how: terminal, text: `${codexEnv}\ncodex mcp add agentotp --url ${MCP_URL} --bearer-token-env-var AGENTOTP_TOKEN`, after: t.useCodexAfter(example) },
     { title: t.otherMcp, how: t.otherMcpHow, text: JSON.stringify({ mcpServers: { agentotp: { type: "http", url: MCP_URL, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2) },
-    { title: t.scripts, how: t.scriptsHow, text: `curl -H "Authorization: Bearer ${tok}" "${ORIGIN}/api/v1/code?query=github"` },
+    { title: t.scripts, how: t.scriptsHow, text: `${win ? "curl.exe" : "curl"} -H "Authorization: Bearer ${tok}" "${ORIGIN}/api/v1/code?query=${encodeURIComponent(example)}"` },
   ];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>

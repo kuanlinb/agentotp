@@ -33,8 +33,8 @@ export const inviteMsgs = defineMessages({
     deviceBadDesc: "Each QR code works once and expires after 10 minutes. On your other device, open Settings → Passkey → Add your phone to make a new one.",
     deviceDoneTitle: "This device is added",
     deviceDoneDesc: "It's signed in and can sign in with its own passkey from now on. One more step so AI requests reach you here:",
-    deviceIosSteps: "In Safari, tap Share, then Add to Home Screen. Open AgentOTP from the Home Screen, sign in, and turn on notifications in Settings. iPhone needs iOS 16.4 or later.",
-    deviceOtherSteps: "Open Settings and turn on notifications on this device.",
+    deviceIosSteps: "In Safari, tap Share, then Add to Home Screen. Open AgentOTP from the Home Screen, sign in, and turn on notifications in AgentOTP's Settings tab. iPhone needs iOS 16.4 or later.",
+    deviceOtherSteps: "Open AgentOTP's Settings tab and turn on notifications on this device.",
     deviceContinue: "Open Settings",
   },
   "zh-Hant": {
@@ -68,8 +68,8 @@ export const inviteMsgs = defineMessages({
     deviceBadDesc: "每個 QR code 只能用一次，10 分鐘後失效。請在另一台裝置打開「設定」→「Passkey」→「加入手機」，重新產生一個。",
     deviceDoneTitle: "這台裝置加好了",
     deviceDoneDesc: "已經登入，之後也能用它自己的 Passkey 登入。還差一步，AI 的要求才會通知到這裡：",
-    deviceIosSteps: "點 Safari 的「分享」，選「加入主畫面」。從主畫面打開 AgentOTP 並登入，再到「設定」開啟通知（需要 iOS 16.4 以上）。",
-    deviceOtherSteps: "打開「設定」，開啟這台裝置的通知。",
+    deviceIosSteps: "點 Safari 的「分享」，選「加入主畫面」。從主畫面打開 AgentOTP 並登入，再到 AgentOTP 的「設定」分頁開啟通知（需要 iOS 16.4 以上）。",
+    deviceOtherSteps: "打開 AgentOTP 的「設定」分頁，開啟這台裝置的通知。",
     deviceContinue: "打開設定",
   },
 });

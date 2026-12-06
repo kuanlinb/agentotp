@@ -460,11 +460,15 @@ app.delete("/connections/:id", async (c) => {
 
 // ---------- 使用紀錄 ----------
 
+/** 「要求允許」的紀錄只在那個要求還在等（沒被處理、沒過期）時算等待中；處理完的要求另有允許／拒絕的紀錄 */
+const STILL_PENDING = `EXISTS (SELECT 1 FROM approvals ap WHERE ap.id = json_extract(l.detail, '$.approval_id')
+  AND ap.status = 'pending' AND ap.expires_at > CAST(strftime('%s', 'now') AS INTEGER))`;
+
 const AUDIT_KINDS: Record<string, string> = {
   codes: `l.event IN ('code.issue', 'code.view', 'code.copy')`,
   ai: `l.actor_type = 'connection'`,
   people: `l.actor_type = 'user'`,
-  problems: `l.outcome IN ('denied', 'error', 'pending') OR l.event IN ('approval.deny', 'account.export', 'connection.revoke', 'passkey.recovery')`,
+  problems: `l.outcome IN ('denied', 'error') OR (l.outcome = 'pending' AND ${STILL_PENDING}) OR l.event IN ('approval.deny', 'account.export', 'connection.revoke', 'passkey.recovery')`,
 };
 
 /** 別的使用者（分享的另一方、管理員）做的事，只顯示誰、做了什麼，不顯示對方的 IP、地點和瀏覽器 */
@@ -492,7 +496,8 @@ async function queryAudit(c: Context<AppEnv>, limit: number) {
     SELECT id FROM (SELECT l.id FROM shares s JOIN audit_log l ON l.account_id = s.account_id AND s.accepted_at IS NOT NULL AND l.ts >= s.accepted_at
                      WHERE s.grantee_id = ?1 AND l.event IN ${SHARED_ACCESS_EVENTS} AND ${f} ORDER BY l.id DESC LIMIT ${limit})`;
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, ${ownNetworkCols("?1")}, l.detail, l.account_id, l.connection_id,
+    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, CASE WHEN l.outcome = 'pending' THEN ${STILL_PENDING} END AS still_pending,
+            ${ownNetworkCols("?1")}, l.detail, l.account_id, l.connection_id,
             l.actor_user_id, a.issuer AS account_issuer, a.label AS account_label, cn.name AS connection_name, cn.kind AS connection_kind,
             u.display_name AS actor_name
        FROM audit_log l

@@ -364,6 +364,13 @@ try {
   if (pend.body.approvals[0]) await inPage(alice.page, "POST", `/app-api/approvals/${pend.body.approvals[0].id}`, { decision: "deny" });
   r = await p2;
   check("approval is single-use; deny is honored", r.status === 403, `${r.status}`);
+  {
+    const problems = (await inPage(alice.page, "GET", "/app-api/audit?kind=problems")).body.entries;
+    check("handled approval requests leave the needs-attention filter", !problems.some((e) => e.event === "approval.request"),
+      problems.filter((e) => e.event === "approval.request").length + " left");
+    const all = (await inPage(alice.page, "GET", "/app-api/audit")).body.entries.filter((e) => e.event === "approval.request");
+    check("handled approval requests are no longer marked as waiting", all.length > 0 && all.every((e) => e.still_pending === 0), JSON.stringify(all.map((e) => e.still_pending)));
+  }
   check("denied AI is told to stop and tell the user", /Do not retry/.test(r.body?.message) && /Tell the user/.test(r.body?.message), r.body?.message);
 
   // ---------- 審核規則：理由、限時允許、取消、拒絕並撤銷、一律要審核、取碼通知 ----------

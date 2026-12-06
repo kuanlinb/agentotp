@@ -56,6 +56,13 @@ A round of first-time-user fixes: deploying, the first sign-in, adding a phone, 
   to have them open the site.
 - After you allow a request, the message now says that an AI still waiting gets the code right away.
 - Cancelling a passkey prompt shows "cancelled" instead of a generic error.
+- Activity no longer shows a handled approval request as still waiting, and "Needs attention" drops it.
+- The "Try it" example after creating an API token uses an account the token can reach, and on Windows the script
+  example uses `curl.exe`, which works in Windows PowerShell.
+- On the consent page, the "pick an account" warning shows above the buttons, where a phone can see it.
+- Notification help says "AgentOTP's Settings tab", so iPhone users don't look in the iOS Settings app. The vault
+  checklist says the phone step is checked once the phone has notifications on, and no longer mentions ChatGPT,
+  which has no setup tab yet.
 
 ## [2.2.0] - 2026-12-07
 

@@ -105,7 +105,9 @@ export function ConnectPage({ rid }: { rid: string }) {
         <AccountPicker accounts={accounts} all={all} setAll={setAll} ids={ids} toggle={toggle} ask={ask} setAsk={setAsk}
           label={t.accountsLabel} empty={t.noAccounts} listClassName="max-h-72" />
       </div>
-      <div className="mt-6 grid grid-cols-2 gap-3">
+      {/* 提示放在按鈕上方：手機上放下面會落在畫面外，看起來像按了沒反應 */}
+      <p role="alert" className="mt-4 min-h-5 text-center text-sm text-destructive">{tried && nothingPicked ? t.pickFirst : ""}</p>
+      <div className="mt-2 grid grid-cols-2 gap-3">
         <Button variant="outline" size="lg" className="h-12 rounded-xl" disabled={!!busy} onClick={() => decide(false)}>
           {busy === "deny" && <Loader2 className="animate-spin" />} {t.deny}
         </Button>
@@ -113,8 +115,7 @@ export function ConnectPage({ rid }: { rid: string }) {
           {busy === "approve" ? <Loader2 className="animate-spin" /> : <Fingerprint />} {t.allow}
         </Button>
       </div>
-      <p role="alert" className="mt-3 min-h-5 text-center text-sm text-destructive">{tried && nothingPicked ? t.pickFirst : ""}</p>
-      <p className="mt-1 text-center text-xs text-muted-foreground">{t.sudoNote} {t.footer}</p>
+      <p className="mt-3 text-center text-xs text-muted-foreground">{t.sudoNote}{t.sep}{t.footer}</p>
     </div>
   );
 }

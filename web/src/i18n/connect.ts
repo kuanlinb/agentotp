@@ -17,6 +17,7 @@ export const connectMsgs = defineMessages({
     allow: "Allow",
     footer: "You can change or revoke this any time under AI connections.",
     sudoNote: "Allow asks you to confirm it's you.",
+    sep: " ",
     signedInAs: (name: string) => `Signed in as ${name}`,
   },
   "zh-Hant": {
@@ -35,6 +36,7 @@ export const connectMsgs = defineMessages({
     allow: "允許",
     footer: "之後可以在「AI 連線」隨時調整或撤銷。",
     sudoNote: "按「允許」時會請你確認身分。",
+    sep: "",
     signedInAs: (name: string) => `目前登入：${name}`,
   },
 });

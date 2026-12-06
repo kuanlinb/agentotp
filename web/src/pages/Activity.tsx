@@ -14,13 +14,14 @@ import { cn } from "@/lib/utils";
 import { type ActivityEntry, deviceText, eventText, isCodeEvent, placeText } from "@/lib/activity";
 
 /** 伺服器其實還回傳了這幾個欄位，用來判斷「是不是我自己」和合併同一個要求的紀錄 */
-type Entry = ActivityEntry & { actor_user_id?: string | null; connection_id?: string | null; account_id?: string | null };
+type Entry = ActivityEntry & { still_pending?: number | null; actor_user_id?: string | null; connection_id?: string | null; account_id?: string | null };
 
 /** 由人按下的「拒絕」：動作本身成功（outcome=ok），但意思是拒絕，不能顯示綠色勾勾 */
 const DENY_EVENTS = new Set(["approval.deny", "connection.oauth_deny"]);
 type Result = "ok" | "pending" | "denied";
 const resultOf = (e: Entry): Result =>
-  e.outcome === "pending" ? "pending" : e.outcome !== "ok" || DENY_EVENTS.has(e.event) ? "denied" : "ok";
+  // 已經處理完的要求不再顯示等待中（允許或拒絕另有一筆紀錄）
+  e.outcome === "pending" ? (e.still_pending === 0 ? "ok" : "pending") : e.outcome !== "ok" || DENY_EVENTS.has(e.event) ? "denied" : "ok";
 
 function parseDetail(e: Entry): Record<string, unknown> {
   try { return e.detail ? JSON.parse(e.detail) : {}; } catch { return {}; }
