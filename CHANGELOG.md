@@ -42,7 +42,11 @@ A round of first-time-user fixes: deploying, the first sign-in, adding a phone, 
   shorter.
 - `npm run deploy` hides the expected migration error on a first deploy and skips a second `vite build` on
   Cloudflare's build servers.
-- CodeQL runs only in kuanlinb/agentotp, not in copies.
+- CI and CodeQL run only in kuanlinb/agentotp, not in copies, so copies don't spend Actions minutes on them.
+- The first Update AgentOTP run removes the copied Dependabot config even when there is no new version, so copies
+  stop getting Dependabot pull requests (merging one would deploy straight to the site).
+- The setup steps no longer say to open the site on your phone first: set it up where you have the root secret,
+  then add the phone from Settings with a QR code.
 - `vite.config.ts` no longer uses `__dirname`, so builds stop printing Vite's config-loader warning four times.
 
 ### Fixed

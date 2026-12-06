@@ -49,23 +49,27 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
+第一次用時，Cloudflare 會請你在 GitHub 帳號安裝它的 App，請按允許。它要靠這個幫你建立 repo 的副本，並在副本有變動時重新部署網站。
 在 Cloudflare 的頁面上，把根金鑰貼進 `AGENTOTP_SECRET`，其他欄位都不用動。特別注意不要打開 **Protect with Cloudflare Access**，
 它會把你的 AI 擋在外面。如果你的 GitHub 已經有叫 `agentotp` 的 repo（例如 fork 過），要把最上面的 repo 名稱改掉。
 每個欄位的說明見下方「[Cloudflare 頁面的欄位](#cloudflare-頁面的欄位)」。
 
-**3. 用手機打開你的網站。** 建置完成後，Cloudflare 會停在建置紀錄的畫面。紀錄接近結尾、用 `====` 框起來的那段寫著
-「AgentOTP is deployed」和你的網址 `https://<名稱>.<你的子網域>.workers.dev`。用你要拿來核准的手機打開它，貼上根金鑰，
-建立 Passkey。別人搶先打開也沒用：沒有根金鑰，設定頁不會讓他繼續。想用自己的網域的話，要在這一步之前設定好
+**3. 打開你的網站，成為管理員。** 建置完成後，Cloudflare 會停在建置紀錄的畫面。紀錄接近結尾、用 `====` 框起來的那段寫著
+「AgentOTP is deployed」和你的網址 `https://<名稱>.<你的子網域>.workers.dev`。在能貼上根金鑰的裝置上打開它（直接用現在這台電腦就可以），
+貼上根金鑰，建立 Passkey。別人搶先打開也沒用：沒有根金鑰，設定頁不會讓他繼續。想用自己的網域的話，要在這一步之前設定好
 （見[部署說明的 Custom domain](docs/deploy.md#custom-domain)），因為 Passkey 會綁在你設定時用的網址上。
 
-**4. 安裝 App、打開通知。** iPhone（iOS 16.4 以上）：用 Safari 按「分享」→「加入主畫面」，再從主畫面打開 AgentOTP，
+**4. 加入手機、安裝 App、打開通知。** 如果你是在電腦上設定的，在電腦打開「設定」→「Passkey」→「加入手機」，用你要拿來核准的手機掃 QR code，
+手機就會有自己的 Passkey。iPhone（iOS 16.4 以上）：用 Safari 按「分享」→「加入主畫面」，再從主畫面打開 AgentOTP，
 在「設定」裡打開通知。Android 和電腦：用瀏覽器的「安裝」按鈕。
 
 **5. 新增帳號、連接 AI。** App 裡的保險箱頁面會一步一步帶你做。
 
 **之後要更新：** Cloudflare 幫你建的 repo 是複製的，不是 fork，所以 GitHub 上沒有「Sync fork」可以按。請到你那份 repo →
 **Actions** → **Update AgentOTP** → **Run workflow**，Cloudflare 會自動重新部署。想在有新版時收到通知，到本專案按
-**Watch → Custom → Releases**。
+**Watch → Custom → Releases**。細節見 [docs/deploy.md](docs/deploy.md#updating)。你的 repo 也可能收到 Dependabot 的 PR，
+因為它連 AgentOTP 自己的 Dependabot 設定一起複製過去了。請直接關掉，不要 merge（merge 會直接部署到你的網站）。
+第一次執行 **Update AgentOTP** 就會把那份設定移除。
 
 ### Cloudflare 頁面的欄位
 
@@ -85,9 +89,10 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 
 - **出現「Cloudflare could not create the Git repository」**：通常是你的 GitHub 已經有同名的 repo。把頁面最上面的 repo 名稱改掉再試一次。
 - **建置紀錄最後寫著「D1 binding 'DB' references database '…' which was not found」**：Cloudflare 交給建置的是一個不存在的資料庫，
-  我們遇過在出錯後、同一頁重試時發生。關掉分頁，從部署按鈕重新開始。失敗那次留下的東西可以刪掉，也可以不管，放著不會壞，也不會收費：
-  Cloudflare 後台 Workers & Pages → 那個 Worker → Settings → Delete；Storage & databases → Workers KV → 那個 namespace → Delete；
-  GitHub 上那個新 repo → Settings → Delete this repository。
+  我們遇過在出錯後、同一頁重試時發生。失敗那次已經在你的 GitHub 建了 repo，所以重試前先刪掉它（GitHub 上那個新 repo → Settings →
+  Delete this repository），不然會撞名；或是重試時換一個 repo 名稱。然後關掉分頁，從部署按鈕重新開始。其他留下的東西可以刪掉，
+  也可以不管，放著不會壞，也不會收費：Cloudflare 後台 Workers & Pages → 那個 Worker → Settings → Delete；
+  Storage & databases → Workers KV → 那個 namespace → Delete。
 - **網站打開後說根金鑰沒設定或格式不對**：照畫面上的步驟，到 Cloudflare 把 `AGENTOTP_SECRET` 換成正確的。設定完成之前換金鑰，不會遺失任何資料。
 
 ## 功能
@@ -156,7 +161,7 @@ curl -H "Authorization: Bearer abx_..." \
 
 ## 用指令部署
 
-不用按鈕的話（細節見 [docs/deploy.md](docs/deploy.md#option-2-command-line)）。需要 Node.js 22 以上和 git。
+不用按鈕的話（細節見 [docs/deploy.md](docs/deploy.md#option-2-command-line)）。需要 Node.js 22.12 以上和 git。
 
 ```bash
 git clone https://github.com/kuanlinb/agentotp && cd agentotp

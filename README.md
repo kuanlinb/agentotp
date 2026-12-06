@@ -55,18 +55,22 @@ clipboard (clipboard history and sync can keep it).
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
-On Cloudflare's page, paste the secret into `AGENTOTP_SECRET` and leave everything else as it is. In particular, do
+The first time, Cloudflare asks to install its app on your GitHub account: allow it. It needs that to create your
+copy of the repository and to rebuild your site when the copy changes. On Cloudflare's page, paste the secret into `AGENTOTP_SECRET` and leave everything else as it is. In particular, do
 not turn on **Protect with Cloudflare Access**: it would block your AI agents. If you already have a repository called
 `agentotp` (for example a fork), change the repository name at the top. [Every field on that page,
-explained](docs/deploy.md#the-cloudflare-page-field-by-field).
+explained](docs/deploy.md#the-cloudflare-page-field-by-field). If the deploy fails, see
+[what to do](docs/deploy.md#if-the-buttons-deploy-fails).
 
-**3. Open your site on your phone.** When the build finishes, Cloudflare stays on the build log. Near its end, in a box
-of `====`, it says **AgentOTP is deployed** and gives your address, `https://<name>.<your-subdomain>.workers.dev`.
-Open it on the phone you will approve with, paste the root secret, and create your passkey. Nobody else can do this
-step before you: without the root secret the setup page refuses. Want your own domain instead? Set it up before this
+**3. Open your site and become its admin.** When the build finishes, Cloudflare stays on the build log. Near its end,
+in a box of `====`, it says **AgentOTP is deployed** and gives your address,
+`https://<name>.<your-subdomain>.workers.dev`. Open it on the device where you can paste the root secret (the computer
+you are on is fine), paste it, and create your passkey. Nobody else can do this step before you: without the root
+secret the setup page refuses. Want your own domain instead? Set it up before this
 step ([custom domain](docs/deploy.md#custom-domain)); passkeys are bound to the address you set up on.
 
-**4. Install the app and turn on notifications.** iPhone (iOS 16.4 or later): in Safari, Share → Add to Home Screen,
+**4. Add your phone, install the app and turn on notifications.** If you set up on a computer, open **Settings → Passkey → Add
+your phone** there and scan the QR code with the phone you will approve with, and it gets its own passkey. iPhone (iOS 16.4 or later): in Safari, Share → Add to Home Screen,
 then open AgentOTP from the home screen and turn on notifications in Settings. Android and desktop: use the browser's
 install button.
 
@@ -74,7 +78,9 @@ install button.
 
 **Later: updates.** Your copy on GitHub is a clone, so there is no "Sync fork" button. Instead open your copy →
 **Actions** → **Update AgentOTP** → **Run workflow**; Cloudflare redeploys by itself. To hear about new versions,
-click **Watch → Custom → Releases** on this repository. Details in [docs/deploy.md](docs/deploy.md#updating).
+click **Watch → Custom → Releases** on this repository. Details in [docs/deploy.md](docs/deploy.md#updating). Your copy may also get Dependabot pull requests, because it
+copied AgentOTP's own Dependabot settings: close them rather than merge them (merging deploys straight to your site).
+The first **Update AgentOTP** run removes those settings.
 
 ## What it does
 
@@ -153,7 +159,7 @@ Based on public documentation as of November 2026. Corrections are welcome in an
 
 ## Deploy from the command line
 
-Instead of the button ([docs/deploy.md](docs/deploy.md#option-2-command-line) has the details). Needs Node.js 22 or
+Instead of the button ([docs/deploy.md](docs/deploy.md#option-2-command-line) has the details). Needs Node.js 22.12 or
 later and git.
 
 ```bash

@@ -10,6 +10,9 @@ permissions:
 
 jobs:
   check:
+    # Copies made by the Deploy to Cloudflare button skip this, so it does not use their Actions minutes;
+    # pull requests to AgentOTP still run it
+    if: github.repository == 'kuanlinb/agentotp'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

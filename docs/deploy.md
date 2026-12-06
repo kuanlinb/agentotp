@@ -43,12 +43,14 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 
 3. When the build finishes, Cloudflare stays on the build log. Near its end, in a box of `====`, it says **AgentOTP is
    deployed** and gives the Worker URL, `https://<worker-name>.<your-subdomain>.workers.dev/` (also under Workers &
-   Pages → your Worker → Visit). Open it on the phone you will approve with. The setup page asks for the root secret;
+   Pages → your Worker → Visit). Open it where you can paste the root secret; the computer you deployed from is fine.
+   The setup page asks for the root secret;
    it is used in the browser to answer a one-time challenge and is not sent. Then name yourself and create a passkey.
    The URL you used is now the instance's permanent URL (passkeys are bound to it), so set up a
    [custom domain](#custom-domain) before this step if you want one.
 
-4. Install the app: on iPhone (iOS 16.4 or later), Safari → Share → Add to Home Screen, then open it from the home
+4. Add your phone: if you set up on a computer, open **Settings → Passkey → Add your phone** there; scanning its QR
+   code with the phone gives the phone its own passkey (the link works once, for 10 minutes). Install the app: on iPhone (iOS 16.4 or later), Safari → Share → Add to Home Screen, then open it from the home
    screen and turn on notifications in Settings inside the app. On Android and desktop, the browser's install button.
 
 ### The Cloudflare page, field by field
@@ -72,10 +74,12 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
   and try again.
 - **The build log ends with "D1 binding 'DB' references database '…' which was not found"**: the setup page handed
   the build a database that does not exist. We have seen this after retrying on the same page following an error.
-  Close the tab and start again from the Deploy button, so Cloudflare creates a fresh database. Then delete what the
-  failed try left behind, or leave it: unused leftovers cost nothing but clutter. In the Cloudflare dashboard,
-  Workers & Pages → the Worker → Settings → Delete; Storage & databases → Workers KV → the namespace → Delete; on
-  GitHub, the new repository → Settings → Delete this repository.
+  The failed try already created the repository on GitHub, so first delete it (the new repository → Settings →
+  Delete this repository) or plan to pick another repository name; otherwise the retry fails with the name clash
+  above. Then close the tab and start again from the Deploy button, so Cloudflare creates a fresh database. Delete
+  the rest of what the failed try left behind, or leave it: unused leftovers cost nothing but clutter. In the
+  Cloudflare dashboard, Workers & Pages → the Worker → Settings → Delete; Storage & databases → Workers KV → the
+  namespace → Delete.
 - **Your new site says the root secret is missing or not valid**: follow the steps on that page to replace
   `AGENTOTP_SECRET` in Cloudflare. Before setup is finished, replacing it loses nothing.
 
@@ -118,7 +122,11 @@ and reload; nothing is stored until setup succeeds.
 
 ### Custom domain
 
-Add a custom domain to the Worker in the Cloudflare dashboard **before** running setup, and set `ORIGIN` to it.
+Add a custom domain to the Worker in the Cloudflare dashboard (Workers & Pages → your Worker → Settings → Domains &
+Routes) **before** running setup, then open the site at that domain to do setup. The instance keeps the address setup
+was done on, so you do not need to set `ORIGIN`. If you do set it, put it under `vars` in your repository's
+`wrangler.jsonc`, not as a variable in the dashboard: the next deploy from Git replaces dashboard variables, and
+an instance set up with `ORIGIN` relies on it to keep its address.
 Moving an existing instance to another domain means everyone has to register new passkeys, because passkeys are
 bound to the old domain.
 

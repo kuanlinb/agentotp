@@ -55,7 +55,12 @@ const cmp = (a, b) => {
 console.log(`Your copy: ${current}. ${ref}: ${next}.`);
 if (cmp(next, current) < 0 && !FORCE) die(`${ref} (${next}) is older than your copy (${current}). Nothing changed. Pass --force to go back anyway.`);
 if (cmp(next, current) === 0 && ref !== "main" && !FORCE) {
-  console.log(`You already run ${current}. Nothing to do.`);
+  // A fresh copy from the Deploy button still has AgentOTP's own Dependabot config: drop it even with no update
+  if (existsSync(".github/dependabot.yml")) {
+    git("rm", "-q", "--", ".github/dependabot.yml");
+    if (MESSAGE_FILE) writeFileSync(MESSAGE_FILE, "Remove AgentOTP's own Dependabot config\n\nUpdates come from the Update AgentOTP workflow instead.\n");
+    console.log(`You already run ${current}. Staged only the removal of .github/dependabot.yml (it is for the AgentOTP project itself).`);
+  } else console.log(`You already run ${current}. Nothing to do.`);
   process.exit(0);
 }
 
