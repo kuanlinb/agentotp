@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decryptSecret, encryptSecret } from "../../worker/lib/crypto";
-import { findAccount, ipKey } from "../../worker/lib/core";
+import { findAccount, hasPushDevice, ipKey, pendingMessage } from "../../worker/lib/core";
 import { csvCell } from "../../worker/lib/csv";
 import type { Env } from "../../worker/env";
 
@@ -77,5 +77,31 @@ describe("csvCell", () => {
     expect(csvCell("line\nbreak")).toBe('"line\nbreak"');
     expect(csvCell(null)).toBe("");
     expect(csvCell("plain")).toBe("plain");
+  });
+});
+
+describe("pending-approval message for the agent", () => {
+  const dbWith = (row: unknown, fail = false) => ({
+    DB: { prepare: (sql: string) => ({ bind: (...args: unknown[]) => ({ first: async () => {
+      if (fail) throw new Error("D1 down");
+      expect(sql).toMatch(/FROM push_subs WHERE user_id = \?/);
+      expect(args).toEqual(["user-1"]);
+      return row;
+    } }) }) },
+  }) as unknown as Env;
+  it("detects whether the approver has a device with notifications on", async () => {
+    expect(await hasPushDevice(dbWith({ x: 1 }), "user-1")).toBe(true);
+    expect(await hasPushDevice(dbWith(null), "user-1")).toBe(false);
+    expect(await hasPushDevice(dbWith(null, true), "user-1")).toBe(false);
+  });
+  it("says a notification was sent only when one was", () => {
+    const sent = pendingMessage("MyBank", true, "https://otp.example.com");
+    expect(sent).toMatch(/A notification was sent/);
+    expect(sent).toMatch(/call again in 10 seconds with the same arguments/);
+    const none = pendingMessage("MyBank", false, "https://otp.example.com");
+    expect(none).not.toMatch(/A notification was sent/);
+    expect(none).toMatch(/no device with notifications/);
+    expect(none).toContain("open https://otp.example.com");
+    expect(none).toMatch(/call again in 10 seconds with the same arguments/);
   });
 });

@@ -3,7 +3,6 @@ import { Bot, Check, ChevronDown, Clock, Copy, KeyRound, Loader2, Plus, Trash2 }
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,7 +15,7 @@ import { PageHeader } from "@/App";
 import { dateTime, relTime } from "@/lib/time";
 import { useT } from "@/i18n";
 import { agentsMsgs } from "@/i18n/agents";
-import type { VaultAccount } from "./Vault";
+import { AccountPicker, type AskMap, initialAsk, type PickableAccount, saveAsk } from "@/components/AccountPicker";
 
 interface Conn {
   id: string;
@@ -47,7 +46,7 @@ const MCP_URL = `${ORIGIN}/mcp`;
 export function AgentsPage() {
   const t = useT(agentsMsgs);
   const [conns, setConns] = useState<Conn[] | null>(null);
-  const [accounts, setAccounts] = useState<VaultAccount[]>([]);
+  const [accounts, setAccounts] = useState<PickableAccount[]>([]);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
   const [editing, setEditing] = useState<Conn | null>(null);
@@ -58,7 +57,7 @@ export function AgentsPage() {
     try {
       const [c, v, g] = await Promise.all([
         api<{ connections: Conn[] }>("GET", "/app-api/connections"),
-        api<{ accounts: VaultAccount[] }>("GET", "/app-api/accounts"),
+        api<{ accounts: PickableAccount[] }>("GET", "/app-api/accounts"),
         api<{ grants: Grant[] }>("GET", "/app-api/grants").catch(() => ({ grants: [] })),
       ]);
       setConns(c.connections);
@@ -104,7 +103,12 @@ export function AgentsPage() {
 
   const active = conns?.filter((c) => !c.revoked_at) ?? [];
   const terminal = /iPhone|iPad|Android/.test(navigator.userAgent) ? t.termNamePhone : /Windows/.test(navigator.userAgent) ? t.termNameWin : t.termNameMac;
-  const nameOf = (id: string) => accounts.find((a) => a.id === id)?.issuer ?? t.deleted;
+  const nameOf = (id: string) => {
+    const a = accounts.find((x) => x.id === id);
+    return a ? `${a.issuer}${a.require_approval ? t.askFirstTag : ""}` : t.deleted;
+  };
+  // 「試試看」用使用者自己有的帳號當例子，沒有就用 GitHub
+  const example = accounts[0]?.issuer ?? "GitHub";
 
   return (
     <>
@@ -142,6 +146,7 @@ export function AgentsPage() {
                 <span>
                   <span className="block text-sm font-medium">{t.alwaysAsk}</span>
                   <span className="block text-xs text-muted-foreground">{t.alwaysAskHint}</span>
+                  {!!c.always_ask && <span className="mt-1 block text-xs text-muted-foreground">{t.alwaysAskOffNote}</span>}
                 </span>
                 <Switch checked={!!c.always_ask} aria-label={`${t.alwaysAsk}: ${c.name}`} onCheckedChange={(v) => setAlwaysAsk(c, v)} />
               </label>
@@ -174,20 +179,23 @@ export function AgentsPage() {
                 <li>{t.appStep1}</li>
                 <li>{t.appStep2}<CopyBlock text={MCP_URL} /></li>
                 <li>{t.allowStep}</li>
+                <li>{t.tryStep(t.toolClaude, example)}</li>
               </ol>
               <p className="mt-2 text-xs text-muted-foreground">{t.appNote}</p>
             </TabsContent>
             <TabsContent value="cc" className="pt-3 text-sm">
               <ol className="list-decimal space-y-2 pl-5">
-                <li>{t.pasteIn(terminal)}<CopyBlock text={`claude mcp add --transport http agentotp ${MCP_URL}`} /></li>
+                <li>{t.pasteIn(terminal)}<CopyBlock text={`claude mcp add --scope user --transport http agentotp ${MCP_URL}`} /><p className="mt-1 text-xs text-muted-foreground">{t.ccScopeNote}</p></li>
                 <li>{t.ccStep2}</li>
                 <li>{t.allowStep}</li>
+                <li>{t.tryStep(t.tabClaudeCode, example)}</li>
               </ol>
             </TabsContent>
             <TabsContent value="codex" className="pt-3 text-sm">
               <ol className="list-decimal space-y-2 pl-5">
                 <li>{t.pasteIn(terminal)}<CopyBlock text={`codex mcp add agentotp --url ${MCP_URL}\ncodex mcp login agentotp`} /><p className="mt-1 text-xs text-muted-foreground">{t.codexNote}</p></li>
                 <li>{t.allowStep}</li>
+                <li>{t.tryStep(t.tabCodex, example)}</li>
               </ol>
             </TabsContent>
             <TabsContent value="other" className="pt-3 text-sm">
@@ -228,7 +236,7 @@ export function AgentsPage() {
         onClose={() => { setCreating(false); setEditing(null); }}
         onDone={(r) => { setCreating(false); setEditing(null); if (r) setCreated(r); load(); }}
       />
-      <TokenDialog created={created} onClose={() => setCreated(null)} />
+      <TokenDialog created={created} example={example} onClose={() => setCreated(null)} />
     </>
   );
 }
@@ -236,10 +244,14 @@ export function AgentsPage() {
 export function CopyBlock({ text, testId }: { text: string; testId?: string }) {
   const t = useT(agentsMsgs);
   const [ok, setOk] = useState(false);
-  // 按鈕放在文字區塊旁邊，長指令左右捲動時不會被按鈕蓋住
+  // 只在空白處換行：每個字（--url、http://…、Authorization:）包成不斷行的片段，整段指令都看得到，又不會從字中間切開。
+  // 只有比一行還長的（例如 token 本身）才允許在任意處斷開。按鈕放在旁邊，不會蓋住指令
+  const parts = text.split(/(\s+)/);
   return (
     <div className="mt-2 flex min-w-0 items-start gap-1 rounded-xl bg-muted">
-      <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground" data-testid={testId}>{text}</pre>
+      <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap p-3 font-mono text-xs text-foreground" data-testid={testId}>
+        {parts.map((p, i) => (!p || /^\s+$/.test(p) ? p : <span key={i} className={p.length <= 40 ? "whitespace-nowrap" : "break-all"}>{p}</span>))}
+      </pre>
       <button className="m-0.5 shrink-0 rounded-md p-3 hover:bg-background" aria-label={t.copy}
         onClick={async () => { await navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1500); }}>
         {ok ? <Check className="size-4 text-success" /> : <Copy className="size-4" />}
@@ -249,13 +261,14 @@ export function CopyBlock({ text, testId }: { text: string; testId?: string }) {
 }
 
 function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
-  open: boolean; conn: Conn | null; accounts: VaultAccount[]; onClose: () => void; onDone: (r?: { name: string; token: string }) => void;
+  open: boolean; conn: Conn | null; accounts: PickableAccount[]; onClose: () => void; onDone: (r?: { name: string; token: string }) => void;
 }) {
   const t = useT(agentsMsgs);
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
   const [ids, setIds] = useState<Set<string>>(new Set());
   const [expiry, setExpiry] = useState("0");
+  const [ask, setAsk] = useState<AskMap>({});
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -264,6 +277,8 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
     setAll(conn ? !!conn.scope_all : false);
     setIds(new Set(conn?.account_ids ?? []));
     setExpiry("0");
+    setAsk(initialAsk(accounts));
+    // 只在打開時初始化；背景重新載入帳號清單不能洗掉使用者正在改的選擇
   }, [open, conn]);
 
   const toggle = (id: string) => { const n = new Set(ids); n.has(id) ? n.delete(id) : n.add(id); setIds(n); };
@@ -271,6 +286,8 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
   const submit = async () => {
     setBusy(true);
     try {
+      // 「先問我」先存：AI 拿到存取權之前，要開的保護就已經生效
+      await saveAsk(accounts, ask);
       if (conn) {
         await api("PATCH", `/app-api/connections/${conn.id}`, { all, account_ids: [...ids] });
         toast.success(t.updated);
@@ -299,24 +316,8 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t.namePlaceholder} maxLength={40} />
           </div>
         )}
-        <div className="space-y-2">
-          <Label>{t.accountsLabel}</Label>
-          <label className="flex items-center gap-3 rounded-xl border p-3">
-            <Checkbox checked={all} onCheckedChange={(v) => setAll(!!v)} />
-            <span className="text-sm">{t.allMineFuture}</span>
-          </label>
-          {(
-            <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border p-2">
-              {accounts.length === 0 && <p className="p-2 text-sm text-muted-foreground">{t.noAccounts}</p>}
-              {accounts.filter((a) => !(all && a.mine)).map((a) => (
-                <label key={a.id} className="flex items-center gap-3 rounded-lg p-2 hover:bg-accent/50">
-                  <Checkbox checked={ids.has(a.id)} onCheckedChange={() => toggle(a.id)} />
-                  <span className="min-w-0 text-sm"><span className="font-medium">{a.issuer}</span> <span className="text-muted-foreground">{a.label}</span>{!a.mine && <span className="text-muted-foreground">{t.sharedBy(a.owner_name)}</span>}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
+        <AccountPicker accounts={accounts} all={all} setAll={setAll} ids={ids} toggle={toggle} ask={ask} setAsk={setAsk}
+          label={t.accountsLabel} empty={t.noAccounts} />
         {!conn && (
           <div className="space-y-1.5">
             <Label htmlFor="token-expiry">{t.expiryLabel}</Label>
@@ -332,15 +333,18 @@ function ScopeDialog({ open, conn, accounts, onClose, onDone }: {
             </Select>
           </div>
         )}
-        <Button onClick={submit} disabled={busy || (!conn && !name.trim()) || (!all && ids.size === 0)}>
-          {busy && <Loader2 className="animate-spin" />}{conn ? t.save : t.createNeedsFaceId}
-        </Button>
+        <div className="space-y-2">
+          <Button className="w-full" onClick={submit} disabled={busy || (!conn && !name.trim()) || (!all && ids.size === 0)}>
+            {busy && <Loader2 className="animate-spin" />}{conn ? t.save : t.createNeedsFaceId}
+          </Button>
+          <p className="text-center text-xs text-muted-foreground">{conn ? t.sudoEdit : t.sudoCreate}</p>
+        </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-function TokenDialog({ created, onClose }: { created: { name: string; token: string } | null; onClose: () => void }) {
+function TokenDialog({ created, example, onClose }: { created: { name: string; token: string } | null; example: string; onClose: () => void }) {
   const t = useT(agentsMsgs);
   if (!created) return null;
   const tok = created.token;
@@ -351,8 +355,8 @@ function TokenDialog({ created, onClose }: { created: { name: string; token: str
     ? `setx AGENTOTP_TOKEN "${tok}"`
     : `echo 'export AGENTOTP_TOKEN="${tok}"' >> ~/.zshrc`;
   const uses: { title: string; how: string; text: string; after?: string }[] = [
-    { title: t.useClaudeCode, how: terminal, text: `claude mcp add --transport http agentotp ${MCP_URL} --header "Authorization: Bearer ${tok}"`, after: t.useClaudeCodeAfter },
-    { title: t.useCodex, how: terminal, text: `${codexEnv}\ncodex mcp add agentotp --url ${MCP_URL} --bearer-token-env-var AGENTOTP_TOKEN`, after: t.useCodexAfter },
+    { title: t.useClaudeCode, how: terminal, text: `claude mcp add --scope user --transport http agentotp ${MCP_URL} --header "Authorization: Bearer ${tok}"`, after: t.useClaudeCodeAfter(example) },
+    { title: t.useCodex, how: terminal, text: `${codexEnv}\ncodex mcp add agentotp --url ${MCP_URL} --bearer-token-env-var AGENTOTP_TOKEN`, after: t.useCodexAfter(example) },
     { title: t.otherMcp, how: t.otherMcpHow, text: JSON.stringify({ mcpServers: { agentotp: { type: "http", url: MCP_URL, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2) },
     { title: t.scripts, how: t.scriptsHow, text: `curl -H "Authorization: Bearer ${tok}" "${ORIGIN}/api/v1/code?query=github"` },
   ];
@@ -363,7 +367,7 @@ function TokenDialog({ created, onClose }: { created: { name: string; token: str
           <DialogTitle>{t.tokenTitle(created.name)}</DialogTitle>
           <DialogDescription>{t.tokenDesc}</DialogDescription>
         </DialogHeader>
-        <section className="space-y-2">
+        <section className="min-w-0 space-y-2">
           <p className="text-sm font-semibold">{t.pickTool}</p>
           {uses.map((u) => (
             <details key={u.title} className="group rounded-xl border bg-card">
@@ -379,7 +383,7 @@ function TokenDialog({ created, onClose }: { created: { name: string; token: str
             </details>
           ))}
         </section>
-        <details className="group text-sm">
+        <details className="group min-w-0 text-sm">
           <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-foreground">
             <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" />{t.rawToken}
           </summary>

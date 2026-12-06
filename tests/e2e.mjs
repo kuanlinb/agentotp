@@ -302,12 +302,17 @@ try {
   // ---------- 核准流程 ----------
   await alice.page.goto(`${BASE}/`);
   await alice.page.locator("li", { hasText: "MyBank" }).getByRole("button", { name: "更多" }).click();
-  await alice.page.getByRole("switch", { name: "AI 取碼要先問我" }).click();
-  await alice.page.getByText("已開啟，AI 取碼會先問你").waitFor();
+  await alice.page.getByRole("switch", { name: "先問我", exact: true }).click();
+  await alice.page.getByText("已開啟「先問我」，AI 取碼會先問你").waitFor();
+  check("account sheet says turning 'Ask me first' off needs an identity check", await alice.page.getByTestId("approval-off-note").isVisible());
   await alice.page.keyboard.press("Escape");
   const t0 = Date.now();
   r = await api(friendToken, "/api/v1/code?query=mybank");
   check("approval-required -> 202 pending after ~20s wait", r.status === 202 && r.body.status === "pending_approval", `${r.status} ${Math.round((Date.now() - t0) / 1000)}s`);
+  // 擁有者沒有任何裝置開通知：不能叫 AI 說「已送出通知」，要叫使用者自己打開網站；回傳欄位不變
+  check("pending message is truthful when the owner has no notifications on",
+    !/A notification was sent/.test(r.body?.message) && /no device with notifications/.test(r.body?.message) && r.body?.message.includes(new URL(BASE).host)
+      && typeof r.body?.approval_id === "string" && r.body?.retry_after_seconds === 10, r.body?.message);
   await alice.page.reload();
   const banner = alice.page.getByText(/要求「MyBank」的驗證碼/);
   check("owner sees pending approval banner", await banner.waitFor({ timeout: 10000 }).then(() => true, () => false));
@@ -315,6 +320,29 @@ try {
   await banner.click();
   await alice.page.getByRole("button", { name: /^允許/ }).waitFor();
   await alice.page.screenshot({ path: `${SHOTS}/09-approve.png` });
+  {
+    // 剩餘時間會倒數；換「多久後再問我」時，允許／拒絕按鈕不能移動（避免按錯）；「一律允許」要另外確認
+    const cd1 = await alice.page.getByTestId("approval-countdown").innerText();
+    await alice.page.waitForTimeout(2100);
+    const cd2 = await alice.page.getByTestId("approval-countdown").innerText();
+    check("approve page counts down the time left", /還剩 \d:\d\d/.test(cd1) && cd1 !== cd2, `${cd1} -> ${cd2}`);
+    const allow = alice.page.getByTestId("approve-allow");
+    const before = await allow.boundingBox();
+    await alice.page.getByRole("radio", { name: "15 分鐘後" }).click();
+    const after = await allow.boundingBox();
+    check("Allow button stays put when the duration changes", Math.abs(before.y - after.y) < 1 && Math.abs(before.height - after.height) < 1, `${before.y} -> ${after.y}`);
+    check("Allow button keeps its label and shows the duration under it", /^允許\s*15 分鐘內不再問$/.test((await allow.innerText()).replace(/\n/g, " ").trim()), await allow.innerText());
+    check("'always allow' is not one of the duration choices", (await alice.page.getByRole("radio").count()) === 4);
+    await alice.page.getByRole("button", { name: /一律允許這個 AI/ }).click();
+    const dlg = alice.page.getByRole("dialog");
+    await dlg.getByText("一律允許、不再問你？").waitFor();
+    check("'always allow' explains the consequence before confirming", await dlg.getByText(/不會再問你，直到你取消為止/).isVisible());
+    await dlg.getByRole("button", { name: "取消" }).click();
+    await dlg.waitFor({ state: "hidden" });
+    const still = await inPage(alice.page, "GET", "/app-api/approvals");
+    check("canceling 'always allow' leaves the request pending", still.body.approvals.length === 1, String(still.body.approvals.length));
+    await alice.page.getByRole("radio", { name: "下次就問" }).click();
+  }
   await alice.page.getByRole("button", { name: /^允許/ }).click();
   await alice.page.getByText(/已允許/).waitFor({ timeout: 15000 });
   r = await api(friendToken, "/api/v1/code?query=mybank");
@@ -384,7 +412,7 @@ try {
   check("grant listed for about 1 hour", grants.body.grants.length === 1 && Math.abs(grants.body.grants[0].expires_at - Date.now() / 1000 - 3600) < 120);
   check("friend cannot cancel Alice's grant", (await inPage(friend.page, "DELETE", `/app-api/grants/${grants.body.grants[0].id}`)).status === 404);
   await alice.page.goto(`${BASE}/agents`);
-  await alice.page.getByText("暫時允許中").waitFor();
+  await alice.page.getByText("暫時不用先問").waitFor();
   await alice.page.screenshot({ path: `${SHOTS}/09c-grants.png` });
   await alice.page.locator("li", { hasText: "alice-policies" }).getByRole("button", { name: "提早結束" }).click();
   await alice.page.getByText("已取消，下次會再問你").waitFor();
@@ -406,12 +434,12 @@ try {
   r = await api(askToken, "/api/v1/code?query=github&min_validity_seconds=20");
   check("min_validity_seconds: code valid for at least 20 s", r.status === 200 && r.body.expires_in >= 20 && validCodes(S.gh).includes(r.body.code), `${r.body?.expires_in}`);
   await alice.page.goto(`${BASE}/agents`);
-  await alice.page.getByRole("switch", { name: "這個連線每次取碼都要先經過允許: alice-ask" }).click();
-  await alice.page.getByText("這個連線之後每次都會先問你").waitFor();
+  await alice.page.getByRole("switch", { name: "每個帳號都先問我: alice-ask" }).click();
+  await alice.page.getByText("這個 AI 之後每個帳號都會先問你").waitFor();
   r = await api(askToken, "/api/v1/code?query=github&wait_seconds=0");
   check("always-ask connection needs approval even for GitHub", r.status === 202 && r.body.status === "pending_approval");
-  await alice.page.getByRole("switch", { name: "這個連線每次取碼都要先經過允許: alice-ask" }).click();
-  await alice.page.getByText("已改回依各帳號的設定").waitFor();
+  await alice.page.getByRole("switch", { name: "每個帳號都先問我: alice-ask" }).click();
+  await alice.page.getByText("已改回依各帳號的「先問我」設定").waitFor();
   r = await api(askToken, "/api/v1/code?query=github");
   check("always-ask off -> GitHub code without approval", r.status === 200);
 
@@ -468,7 +496,13 @@ try {
       await fetch(`${BASE}/test/expire-sudo`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: "{}" });
     }
     check("loopback redirect (local app) has no warning", !(await alice.page.getByText("這不是常見的 Claude 網址").isVisible()));
+    check("consent page shows the brand and who is signed in", (await alice.page.getByTestId("signed-in-as").innerText()).includes("Alice")
+      && await alice.page.getByText("AgentOTP", { exact: true }).isVisible());
+    check("no 'pick an account' warning before pressing Allow", !(await alice.page.getByText("請先勾選至少一個帳號").isVisible()));
+    await alice.page.getByRole("button", { name: /^允許/ }).click();
+    check("pressing Allow with nothing ticked shows the warning instead", await alice.page.getByText("請先勾選至少一個帳號").isVisible() && !captured);
     await alice.page.locator("label", { hasText: "GitHub" }).click();
+    check("the warning goes away once an account is ticked", !(await alice.page.getByText("請先勾選至少一個帳號").isVisible()));
     await alice.page.screenshot({ path: `${SHOTS}/13-consent.png` });
     await alice.page.getByRole("button", { name: /^允許/ }).click();
     for (let i = 0; i < 50 && !captured; i++) await alice.page.waitForTimeout(200);
@@ -541,8 +575,23 @@ try {
       check("prod records country and network", bAudit.some((e) => e.country && e.network), JSON.stringify(bAudit.find((e) => e.country) || {}).slice(0, 80));
     }
     await alice.page.goto(`${BASE}/activity`);
-    await alice.page.getByText("取得驗證碼").first().waitFor();
-    await alice.page.getByText("取得驗證碼").first().click();
+    await alice.page.getByText(/取得「[^」]+」的驗證碼/).first().waitFor();
+    {
+      // 紀錄頁：人按「拒絕」不能顯示綠色勾勾；自己的 AI 不重複自己的名字；篩選按鈕在手機上不被切掉
+      await alice.page.getByRole("tab", { name: "AI／程式" }).click();
+      await alice.page.getByText(/（API token）/).first().waitFor();
+      check("own AI in activity is shown without the owner's name", !(await alice.page.getByText(/Alice 的 API token/).count()));
+      await alice.page.getByRole("tab", { name: "需要留意" }).click();
+      await alice.page.getByText(/拒絕 AI 取得/).first().waitFor();
+      const denyIcons = await alice.page.locator("li", { hasText: "拒絕 AI 取得" }).locator("[data-result]").evaluateAll((els) => els.map((e) => e.getAttribute("data-result")));
+      check("a denial in activity is not shown with a green check", denyIcons.length > 0 && denyIcons.every((x) => x === "denied"), denyIcons.join(","));
+      const chips = await alice.page.getByRole("tablist", { name: "篩選類型" }).getByRole("tab").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return r.right <= innerWidth && e.scrollWidth <= e.clientWidth + 1; }));
+      check("activity filter chips are fully visible on a phone", chips.length === 5 && chips.every(Boolean), chips.join(","));
+      await alice.page.screenshot({ path: `${SHOTS}/14a-activity-problems.png` });
+      await alice.page.getByRole("tab", { name: "全部" }).click();
+      await alice.page.getByText(/取得「[^」]+」的驗證碼/).first().waitFor();
+    }
+    await alice.page.getByText(/取得「[^」]+」的驗證碼/).first().click();
     await alice.page.getByText("紀錄詳情").waitFor();
     await alice.page.screenshot({ path: `${SHOTS}/14-activity-detail.png` });
     await alice.page.keyboard.press("Escape");

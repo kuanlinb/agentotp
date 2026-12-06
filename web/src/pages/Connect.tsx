@@ -2,15 +2,17 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Bot, Fingerprint, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorMessage } from "@/lib/api";
 import { isKnownClientHost } from "@shared/clients";
+import { APP_NAME } from "@shared/brand";
+import { useMe } from "@/App";
+import { AccountPicker, type AskMap, initialAsk, type PickableAccount, saveAsk } from "@/components/AccountPicker";
+import { Brand } from "./Login";
 import { useT } from "@/i18n";
 import { useRouter } from "@/lib/router";
 import { connectMsgs } from "@/i18n/connect";
-import type { VaultAccount } from "./Vault";
 
 interface Consent {
   clientName: string;
@@ -26,28 +28,37 @@ interface Consent {
 export function ConnectPage({ rid }: { rid: string }) {
   const t = useT(connectMsgs);
   const { navigate } = useRouter();
+  const { me } = useMe();
   const [consent, setConsent] = useState<Consent | null>(null);
-  const [accounts, setAccounts] = useState<VaultAccount[]>([]);
+  const [accounts, setAccounts] = useState<PickableAccount[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
   const [ids, setIds] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [ask, setAsk] = useState<AskMap>({});
+  // 「先勾帳號」的提醒只在按過允許之後才出現，一打開頁面就警告會讓人以為出錯了
+  const [tried, setTried] = useState(false);
 
   useEffect(() => {
     Promise.all([
       api<{ consent: Consent }>("GET", `/app-api/oauth/${rid}`),
-      api<{ accounts: VaultAccount[] }>("GET", "/app-api/accounts"),
+      api<{ accounts: PickableAccount[] }>("GET", "/app-api/accounts"),
     ]).then(([c, v]) => {
       setConsent(c.consent);
       setName(c.consent.clientName || t.defaultName);
       setAccounts(v.accounts);
+      setAsk(initialAsk(v.accounts));
     }).catch((e) => setErr(errorMessage(e)));
   }, [rid]);
 
+  const nothingPicked = !all && ids.size === 0;
   const decide = async (approve: boolean) => {
+    if (approve && nothingPicked) { setTried(true); return; }
     setBusy(approve ? "approve" : "deny");
     try {
+      // 「先問我」先存，AI 拿到存取權時保護已經生效
+      if (approve) await saveAsk(accounts, ask);
       const r = await api<{ redirectTo: string }>("POST", `/app-api/oauth/${rid}`, { approve, name, all, account_ids: [...ids] });
       location.href = r.redirectTo;
     } catch (e) {
@@ -68,8 +79,13 @@ export function ConnectPage({ rid }: { rid: string }) {
   if (!consent) return <Loader2 className="mx-auto mt-24 size-6 animate-spin text-muted-foreground" />;
 
   return (
-    <div className="mx-auto max-w-md pt-6">
-      <div className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-accent text-accent-foreground"><Bot className="size-8" /></div>
+    <div className="mx-auto max-w-md pt-2">
+      {/* 品牌和登入身分：讓人確定這是自己的 AgentOTP，再決定要不要給權限 */}
+      <header className="flex items-center justify-between gap-3 border-b pb-3">
+        <span className="flex shrink-0 items-center gap-2"><Brand size={28} /><span className="font-display text-lg font-bold">{APP_NAME}</span></span>
+        {me && <span className="min-w-0 truncate text-right text-xs text-muted-foreground" data-testid="signed-in-as">{t.signedInAs(me.display_name)}</span>}
+      </header>
+      <div className="mx-auto mt-6 flex size-16 items-center justify-center rounded-2xl bg-accent text-accent-foreground"><Bot className="size-8" /></div>
       <h1 className="mt-5 text-center text-2xl font-bold">{t.heading(consent.clientName)}</h1>
       {consent.clientDomain && <p className="mt-2 text-center text-sm font-medium text-success">{t.verifiedDomain(consent.clientDomain)}</p>}
       <p className="mt-2 text-center text-sm text-muted-foreground">
@@ -85,34 +101,20 @@ export function ConnectPage({ rid }: { rid: string }) {
         <Label htmlFor="conn-name">{t.nameLabel}</Label>
         <Input id="conn-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
       </div>
-      <div className="mt-4 space-y-2">
-        <Label>{t.accountsLabel}</Label>
-        <label className="flex items-center gap-3 rounded-xl border p-3">
-          <Checkbox checked={all} onCheckedChange={(v) => setAll(!!v)} />
-          <span className="text-sm">{t.allMineFuture}</span>
-        </label>
-        {(
-          <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border p-2">
-            {accounts.length === 0 && <p className="p-2 text-sm text-muted-foreground">{t.noAccounts}</p>}
-            {accounts.filter((a) => !(all && a.mine)).map((a) => (
-              <label key={a.id} className="flex items-center gap-3 rounded-lg p-2 hover:bg-accent/50">
-                <Checkbox checked={ids.has(a.id)} onCheckedChange={() => toggle(a.id)} />
-                <span className="text-sm"><span className="font-medium">{a.issuer}</span> <span className="text-muted-foreground">{a.label}</span>{!a.mine && <span className="text-muted-foreground">{t.sharedBy(a.owner_name)}</span>}</span>
-              </label>
-            ))}
-          </div>
-        )}
+      <div className="mt-4">
+        <AccountPicker accounts={accounts} all={all} setAll={setAll} ids={ids} toggle={toggle} ask={ask} setAsk={setAsk}
+          label={t.accountsLabel} empty={t.noAccounts} listClassName="max-h-72" />
       </div>
       <div className="mt-6 grid grid-cols-2 gap-3">
         <Button variant="outline" size="lg" className="h-12 rounded-xl" disabled={!!busy} onClick={() => decide(false)}>
           {busy === "deny" && <Loader2 className="animate-spin" />} {t.deny}
         </Button>
-        <Button size="lg" className="h-12 rounded-xl" disabled={!!busy || (!all && ids.size === 0) || !name.trim()} onClick={() => decide(true)}>
+        <Button size="lg" className="h-12 rounded-xl" disabled={!!busy || !name.trim()} onClick={() => decide(true)}>
           {busy === "approve" ? <Loader2 className="animate-spin" /> : <Fingerprint />} {t.allow}
         </Button>
       </div>
-      {!all && ids.size === 0 && <p className="mt-3 text-center text-sm text-warning">{t.pickFirst}</p>}
-      <p className="mt-4 text-center text-xs text-muted-foreground">{t.footer}</p>
+      <p role="alert" className="mt-3 min-h-5 text-center text-sm text-destructive">{tried && nothingPicked ? t.pickFirst : ""}</p>
+      <p className="mt-1 text-center text-xs text-muted-foreground">{t.sudoNote} {t.footer}</p>
     </div>
   );
 }

@@ -114,6 +114,8 @@ function Body({ a, onClose, onChanged }: { a: VaultAccount; onClose: () => void;
               <div>
                 <p className="flex items-center gap-1.5 font-medium"><Lock className="size-4 text-warning" /> {t.approvalTitle}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{t.approvalHint}</p>
+                {/* 關掉會跳 Passkey：先講，免得突然跳出來嚇到人 */}
+                {approval && <p className="mt-1 text-xs text-muted-foreground" data-testid="approval-off-note">{t.offNeedsCheck}</p>}
               </div>
               <Switch checked={approval} disabled={busy === "approval"} aria-label={t.approvalTitle} onCheckedChange={(v) => {
                 setApproval(v);
@@ -125,6 +127,7 @@ function Body({ a, onClose, onChanged }: { a: VaultAccount; onClose: () => void;
               <div>
                 <p className="flex items-center gap-1.5 font-medium"><BellRing className="size-4" /> {t.notifyTitle}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{t.notifyHint}</p>
+                {notify && <p className="mt-1 text-xs text-muted-foreground">{t.offNeedsCheck}</p>}
               </div>
               <Switch checked={notify} disabled={busy === "notify"} aria-label={t.notifyTitle} onCheckedChange={(v) => {
                 setNotify(v);
