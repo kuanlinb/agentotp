@@ -1,4 +1,4 @@
 mcp>=2.3
-pyotp>=2.12.3
+pyotp>=2.12.4
 http_ece>=1.2.1
 cryptography>=51.0.0
