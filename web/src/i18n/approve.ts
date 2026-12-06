@@ -2,7 +2,7 @@ import { defineMessages } from ".";
 
 export const approveMsgs = defineMessages({
   en: {
-    approvedToast: "Approved. The AI will get the code on its next call",
+    approvedToast: "Approved. If the AI is still waiting, it gets the code now; if not, it has 2 minutes to try again",
     deniedToast: "Denied",
     title: "An AI is asking for a code",
     account: "Account",
@@ -39,7 +39,7 @@ export const approveMsgs = defineMessages({
     revokedToast: "Denied, and the connection was revoked",
   },
   "zh-Hant": {
-    approvedToast: "已允許。AI 在 2 分鐘內再試一次就拿得到驗證碼",
+    approvedToast: "已允許。AI 還在等的話會馬上拿到驗證碼，沒在等就要在 2 分鐘內再試一次",
     deniedToast: "已拒絕",
     title: "AI 要求驗證碼",
     account: "帳號",
