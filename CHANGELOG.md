@@ -64,6 +64,9 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
   no longer counts toward the daily limit. An empty `DCR_DAILY_LIMIT` means the default (100) instead of 0.
 
 ### Changed
+- Dependencies updated: `@cloudflare/workers-oauth-provider` 1.4.0, `@simplewebauthn/server` 14.1.0, wrangler 4.171,
+  TypeScript 7, Vite 8.4, Vitest 5.1, and the GitHub Actions in CI. `npm audit` reports no known issues; the PWA
+  build pins `glob` 15 under `workbox-build` until workbox drops `glob` 11.
 - `scripts/gen-secrets.mjs` now generates `AGENTOTP_SECRET` (and an optional `VAPID_SUBJECT`) instead of the
   legacy `ENC_KEYS`, and refuses to overwrite an existing file.
 - Scripts run wrangler with node directly instead of through a shell (`backup.mjs` used to split its SQL on Windows),
