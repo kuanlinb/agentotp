@@ -10,7 +10,8 @@
 //
 // Usage: node scripts/deploy.mjs [--migrate] [--dry-run]
 import { spawnSync } from "node:child_process";
-import { relative } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import { hasOverlay, loadConfig, ROOT } from "./lib/config.mjs";
 
 const win = process.platform === "win32";
@@ -36,12 +37,30 @@ if (dryRun) {
   if (args.includes("--migrate")) d1("apply");
   else d1("list");
 } else {
-  d1("apply", { mayFail: true });
+  // On a first deploy the database does not exist yet, so this fails; the apply after the deploy is the one that
+  // counts. Its output is held back so a newcomer reading the build log does not see a red ERROR for nothing.
+  const cmd = ["wrangler", "d1", "migrations", "apply", "DB", "--remote", "--config", cfg];
+  console.log(`> ${npx} ${cmd.join(" ")}`);
+  const r = spawnSync(npx, cmd, { stdio: ["inherit", "pipe", "pipe"], shell: win, cwd: ROOT, encoding: "utf8" });
+  if (r.status === 0) process.stdout.write(r.stdout || "");
+  else {
+    const reason = [r.stdout, r.stderr].join("\n").split("\n").map((l) => l.replace(/^.*\[ERROR\]\s*/, "").trim())
+      .find((l) => /not found|does not exist|couldn't find|no database/i.test(l));
+    console.log("Migrations will run after the deploy instead (normal on a first deploy: the database is created by it).");
+    if (reason) console.log(`  (${reason})`);
+  }
 }
 
-// The Vite plugin reads this variable instead of wrangler.jsonc and writes dist/<name>/wrangler.json,
-// which `wrangler deploy` then picks up through .wrangler/deploy/config.json
-run(npx, ["vite", "build"], { env: { CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path } });
+// Workers Builds (the Deploy button) runs `npm run build` before this script; building again would only double
+// the wait. Skip it there when the build output for the public config is already present.
+const built = existsSync(join(ROOT, "dist")) && readdirSync(join(ROOT, "dist")).some((d) => existsSync(join(ROOT, "dist", d, "wrangler.json")));
+if (process.env.WORKERS_CI === "1" && !overlay && built) {
+  console.log("Using the build from the build step (dist/).");
+} else {
+  // The Vite plugin reads this variable instead of wrangler.jsonc and writes dist/<name>/wrangler.json,
+  // which `wrangler deploy` then picks up through .wrangler/deploy/config.json
+  run(npx, ["vite", "build"], { env: { CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path } });
+}
 // stdout is captured (and echoed) to find the deployed URL for the closing message
 console.log(`> ${npx} wrangler deploy${dryRun ? " --dry-run" : ""}`);
 const deployed = spawnSync(npx, ["wrangler", "deploy", ...(dryRun ? ["--dry-run"] : [])],

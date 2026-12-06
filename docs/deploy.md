@@ -8,11 +8,11 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 
 ## Option 1: Deploy to Cloudflare button
 
-1. Make the root secret and save it in your password manager **first**. Pick one of these; each makes 32 random
-   bytes.
+1. Make the root secret and save it in your password manager **first**. Pick one of these:
 
-   - **In your browser (easiest):** open [the generator page](https://kuanlinb.github.io/agentotp/secret/) and press **Copy**. The secret is made in your
-     browser with `crypto.getRandomValues`, and the page sends nothing ([source](secret/)).
+   - **In your browser (easiest):** open [the generator page](https://kuanlinb.github.io/agentotp/secret/) and press
+     **Copy**. The secret (32 random bytes) is made in your browser with `crypto.getRandomValues`, and the page sends
+     nothing ([source](secret/)).
    - **On a Mac:** press Cmd+Space, type `Terminal`, press Return, then paste this line and press Return. Nothing is
      shown; the secret is now on your clipboard.
 
@@ -20,33 +20,50 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
      openssl rand -base64 32 | pbcopy
      ```
 
-   - **On Windows:** press the Windows key, type `PowerShell`, press Enter, then paste this line (right-click) and
-     press Enter. Nothing is shown; the secret is now on your clipboard.
+   - **On Windows:** press the Windows key, type `PowerShell`, press Enter, then paste this line (Ctrl+V) and press
+     Enter. Nothing is shown; the secret is now on your clipboard.
 
      ```powershell
      $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
      ```
 
    - **On Linux:** `openssl rand -base64 32` prints one.
-   - **With your password manager:** create a new password of at least 43 characters with only letters and digits
-     (turn symbols off).
+   - **With your password manager:** generate a new password of at least 43 characters.
 
-   Paste it into a new password-manager item before you go on.
+   Paste it into a new password-manager item before you go on, then copy something else so it leaves your clipboard.
+   Anyone who has the root secret can take over the instance (from `/recover`, which notifies every admin) and, with
+   a copy of the database, decrypt it. Treat it like a master password.
 
-2. Click the button in the [README](../README.md#deploy). Cloudflare:
-   - copies the repository into your GitHub or GitLab account,
-   - shows one setup page where you can change the Worker, D1 and KV names (the defaults are fine),
-   - asks for `AGENTOTP_SECRET`: paste the value from step 1,
-   - runs `npm run deploy`, which builds the app, deploys it (creating D1 and KV) and applies the D1 migrations.
+2. Click the button in the [README](../README.md#get-started). The first time, Cloudflare asks to connect to your
+   GitHub (or GitLab) account through its app, so it can create your copy of the repository and build every push to
+   it. Then fill in the page below and press **Deploy**. Cloudflare copies the repository into a new repository in
+   your account (a clone, not a fork), creates the D1 database and KV namespace, and runs `npm run deploy`, which
+   deploys the Worker and applies the D1 migrations. It takes two or three minutes. Anyone who can push to that
+   repository can change your instance, so keep it private or limit who can write to it.
 
-3. When the build finishes, Cloudflare stays on the build log. Its last lines say **AgentOTP is deployed** and give
-   the Worker URL, `https://<worker-name>.<your-subdomain>.workers.dev/` (also under Workers & Pages → your Worker →
-   Visit). Open it. The setup page asks for the root
-   secret. It is used in the browser to answer a one-time challenge and is never sent. Then name yourself and create
-   a passkey. The URL you used is now the instance's permanent URL (passkeys are bound to it).
+3. When the build finishes, Cloudflare stays on the build log. Near its end, in a box of `====`, it says **AgentOTP is
+   deployed** and gives the Worker URL, `https://<worker-name>.<your-subdomain>.workers.dev/` (also under Workers &
+   Pages → your Worker → Visit). Open it on the phone you will approve with. The setup page asks for the root secret;
+   it is used in the browser to answer a one-time challenge and is not sent. Then name yourself and create a passkey.
+   The URL you used is now the instance's permanent URL (passkeys are bound to it), so set up a
+   [custom domain](#custom-domain) before this step if you want one.
 
-4. Install the app: on iPhone, Safari → Share → Add to Home Screen, then turn on notifications in Settings inside
-   the app. On desktop, the browser's install button.
+4. Install the app: on iPhone (iOS 16.4 or later), Safari → Share → Add to Home Screen, then open it from the home
+   screen and turn on notifications in Settings inside the app. On Android and desktop, the browser's install button.
+
+### The Cloudflare page, field by field
+
+| On the page | What to do |
+|---|---|
+| Git account, repository name | Keep the suggested name, unless a repository with that name already exists in your account (for example a fork of AgentOTP). Then pick another name. |
+| Create private Git repository | Either is fine; the repository holds no secrets. Private keeps your copy to yourself. |
+| KV namespace "Select KV namespace: new", D1 database "Select D1 database: new" | Leave on **new**. Cloudflare creates them. |
+| Enable read replication | Leave off. |
+| `AGENTOTP_SECRET` | Paste the root secret from step 1. |
+| `RP_NAME` | Optional. The name shown in passkey prompts; leave `AgentOTP` or type your own. |
+| Enable Preview builds | Leave off. |
+| Protect with Cloudflare Access | **Leave off.** Access puts a Cloudflare sign-in page in front of the whole site, which blocks your AI agents' MCP and REST requests. |
+| Advanced settings (build and deploy commands) | Leave as they are: `npm run build` and `npm run deploy`. |
 
 ### If the button's deploy fails
 
@@ -56,8 +73,11 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 - **The build log ends with "D1 binding 'DB' references database '…' which was not found"**: the setup page handed
   the build a database that does not exist. We have seen this after retrying on the same page following an error.
   Close the tab and start again from the Deploy button, so Cloudflare creates a fresh database. Then delete what the
-  failed try left behind: its Worker (Workers & Pages), its KV namespace (Storage & databases → KV) and the
-  repository it created.
+  failed try left behind, or leave it: unused leftovers cost nothing but clutter. In the Cloudflare dashboard,
+  Workers & Pages → the Worker → Settings → Delete; Storage & databases → Workers KV → the namespace → Delete; on
+  GitHub, the new repository → Settings → Delete this repository.
+- **Your new site says the root secret is missing or not valid**: follow the steps on that page to replace
+  `AGENTOTP_SECRET` in Cloudflare. Before setup is finished, replacing it loses nothing.
 
 ## Option 2: command line
 
@@ -85,7 +105,7 @@ and reload; nothing is stored until setup succeeds.
 
 | Name | Kind | Required | Meaning |
 |---|---|---|---|
-| `AGENTOTP_SECRET` | secret | yes | Root secret, ≥ 32 bytes, base64 or hex; a password of 43 or more letters and digits also works. All keys are derived from it. Instances set up before the rename may keep the old name `AUTHBOX_SECRET`. |
+| `AGENTOTP_SECRET` | secret | yes | Root secret: 32 or more bytes as base64 or hex, or any password of 43 or more characters. All keys are derived from it. Instances set up before the rename may keep the old name `AUTHBOX_SECRET`. |
 | `ORIGIN` | var | no | Fix the instance URL, e.g. `https://2fa.example.com`. Without it, the URL `/setup` was completed on is used. |
 | `RP_ID` | var | no | Passkey domain. Defaults to the host of `ORIGIN`. |
 | `RP_NAME` | var | no | Name in passkey prompts. Default `AgentOTP`. |
@@ -120,8 +140,17 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
 
 ## Updating
 
-- **Deploy button / your own fork:** sync the fork with upstream on GitHub (Sync fork → Update branch). Workers
-  Builds redeploys, and `npm run deploy` applies new migrations first.
+- **Deploy button:** your repository is a clone, not a fork, so GitHub has no "Sync fork" for it. Open it on GitHub →
+  **Actions** → **Update AgentOTP** → **Run workflow** (keep `latest`, or type a release tag such as `v2.3.0`). The
+  workflow replaces the code with that release, keeps your Worker name, vars and database ids in `wrangler.jsonc`,
+  removes the upstream project's Dependabot config, and pushes to `main`. Workers Builds then redeploys, and
+  `npm run deploy` applies new migrations first. It refuses to install an older version. If your copy was made before
+  this workflow existed, add it once: create `.github/workflows/update.yml` in your repository with the contents of
+  [ours](../.github/workflows/update.yml).
+- **Your own fork:** Sync fork → Update branch on GitHub.
+- **New versions:** click **Watch → Custom → Releases** on [kuanlinb/agentotp](https://github.com/kuanlinb/agentotp)
+  to get an email for each release. Your copy may also receive Dependabot pull requests copied from the upstream
+  project; close them and update with the workflow instead.
 - **Command line:** `git pull`, `npm ci`, `npm run deploy` (or `node scripts/deploy.mjs --migrate` with an overlay).
 - Read [CHANGELOG.md](../CHANGELOG.md) first. Migrations are additive, so the previous code keeps working with the new
   schema and `npx wrangler rollback` is safe.

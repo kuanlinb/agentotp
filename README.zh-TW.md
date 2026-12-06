@@ -9,15 +9,20 @@ agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 Agent
 
 ![AI agent 附上理由向 AgentOTP 要 GitHub 的驗證碼，手機顯示這個請求，擁有者用 Passkey 允許後，agent 拿到驗證碼（示範畫面為英文介面）](docs/demo.gif)
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
+[English](README.md) · [部署說明（英文，完整版）](docs/deploy.md) · [威脅模型（英文）](THREAT_MODEL.md) · [備份與換金鑰（英文）](docs/backup.md) · [資安回報](SECURITY.md)
 
-**按下去之前，先準備好根金鑰。** 部署頁面會在 `AGENTOTP_SECRET` 欄位問你要它；部署完成後，你要在新網站上再貼一次，
-才會成為管理員。請把它存進密碼管理器：弄丟的話，保險箱裡的驗證碼就解不開了。
+## 開始使用
+
+**需要準備：** 免費的 Cloudflare 帳號（不用信用卡）、GitHub 帳號、密碼管理器，還有你要拿來核准的手機。大約 10 分鐘。
+開始前，先替 Cloudflare 和 GitHub 帳號設好 Passkey（通行密鑰）或兩步驟驗證：誰控制了這兩個帳號，誰就控制了你的保險箱。
+
+**1. 產生根金鑰，先存進密碼管理器。** 它是保險箱唯一的鑰匙：第 2 步要貼到 Cloudflare，第 3 步要在新網站上再貼一次。
+弄丟的話，保險箱裡的驗證碼就救不回來；別人拿到的話，可以接管你的網站。請當成主密碼保管，不要貼到聊天室或 issue 裡。
 
 <details>
 <summary><b>四種產生方式：</b>用瀏覽器、在 Mac 上、在 Windows 上，或用密碼管理器</summary>
 
-選一種就好，每一種都會產生 32 個隨機 bytes。產生之後，先存進密碼管理器的新項目，再貼到部署頁面的 `AGENTOTP_SECRET` 欄位。
+選一種就好，產生後存進密碼管理器的新項目，例如「AgentOTP 根金鑰」。
 
 1. **用瀏覽器（最簡單）：** 打開[產生器網頁](https://kuanlinb.github.io/agentotp/secret/?lang=zh)，按「複製」。金鑰在你的瀏覽器裡產生，網頁不會傳送任何資料（[原始碼](docs/secret/)）。
 2. **在 Mac 上：** 按 <kbd>Cmd</kbd>+<kbd>空白鍵</kbd>，輸入 `Terminal`（終端機），按 <kbd>Return</kbd>。貼上下面這一行，再按 <kbd>Return</kbd>。
@@ -27,20 +32,63 @@ agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 Agent
    openssl rand -base64 32 | pbcopy
    ```
 
-3. **在 Windows 上：** 按 <kbd>Windows</kbd> 鍵，輸入 `PowerShell`，按 <kbd>Enter</kbd>。按右鍵貼上下面這一行，再按 <kbd>Enter</kbd>。
+3. **在 Windows 上：** 按 <kbd>Windows</kbd> 鍵，輸入 `PowerShell`，按 <kbd>Enter</kbd>。用 <kbd>Ctrl</kbd>+<kbd>V</kbd> 貼上下面這一行，再按 <kbd>Enter</kbd>。
    畫面上不會顯示任何東西，金鑰已經在剪貼簿裡了。
 
    ```powershell
    $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
    ```
 
-4. **用密碼管理器：** 新增一組 43 個字元以上、只有英文字母和數字的密碼（把符號關掉）。
+4. **用密碼管理器：** 產生一組 43 個字元以上的新密碼。
 
-Linux 可以用 `openssl rand -base64 32`，會直接印出一組。
+Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後，隨便複製一段別的文字，把金鑰從剪貼簿蓋掉（剪貼簿歷程和同步功能可能會留著它）。
 
 </details>
 
-[English](README.md) · [部署說明（英文）](docs/deploy.md) · [威脅模型（英文）](THREAT_MODEL.md) · [備份與換金鑰（英文）](docs/backup.md) · [資安回報](SECURITY.md)
+**2. 部署。** 按下面的按鈕，登入 Cloudflare。
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
+
+在 Cloudflare 的頁面上，把根金鑰貼進 `AGENTOTP_SECRET`，其他欄位都不用動。特別注意不要打開 **Protect with Cloudflare Access**，
+它會把你的 AI 擋在外面。如果你的 GitHub 已經有叫 `agentotp` 的 repo（例如 fork 過），要把最上面的 repo 名稱改掉。
+每個欄位的說明見下方「[Cloudflare 頁面的欄位](#cloudflare-頁面的欄位)」。
+
+**3. 用手機打開你的網站。** 建置完成後，Cloudflare 會停在建置紀錄的畫面。紀錄接近結尾、用 `====` 框起來的那段寫著
+「AgentOTP is deployed」和你的網址 `https://<名稱>.<你的子網域>.workers.dev`。用你要拿來核准的手機打開它，貼上根金鑰，
+建立 Passkey。別人搶先打開也沒用：沒有根金鑰，設定頁不會讓他繼續。想用自己的網域的話，要在這一步之前設定好
+（見[部署說明的 Custom domain](docs/deploy.md#custom-domain)），因為 Passkey 會綁在你設定時用的網址上。
+
+**4. 安裝 App、打開通知。** iPhone（iOS 16.4 以上）：用 Safari 按「分享」→「加入主畫面」，再從主畫面打開 AgentOTP，
+在「設定」裡打開通知。Android 和電腦：用瀏覽器的「安裝」按鈕。
+
+**5. 新增帳號、連接 AI。** App 裡的保險箱頁面會一步一步帶你做。
+
+**之後要更新：** Cloudflare 幫你建的 repo 是複製的，不是 fork，所以 GitHub 上沒有「Sync fork」可以按。請到你那份 repo →
+**Actions** → **Update AgentOTP** → **Run workflow**，Cloudflare 會自動重新部署。想在有新版時收到通知，到本專案按
+**Watch → Custom → Releases**。
+
+### Cloudflare 頁面的欄位
+
+| 頁面上的欄位 | 怎麼做 |
+|---|---|
+| Git account、repo 名稱 | 用預設名稱就好。除非你的帳號已經有同名的 repo（例如 fork 過 AgentOTP），那就換一個名字。 |
+| Create private Git repository | 勾不勾都可以，repo 裡沒有任何秘密。勾了就只有你看得到。 |
+| KV namespace、D1 database 的「new」 | 維持「new」，Cloudflare 會自動建立。 |
+| Enable read replication | 不用打開。 |
+| `AGENTOTP_SECRET` | 貼上第 1 步的根金鑰。 |
+| `RP_NAME` | 選填。Passkey 提示視窗上顯示的名稱，維持 `AgentOTP` 或改成你喜歡的。 |
+| Enable Preview builds | 不用打開。 |
+| Protect with Cloudflare Access | **不要打開。** 它會在整個網站前面加一層 Cloudflare 登入頁，AI 的 MCP 和 REST 請求都會被擋掉。 |
+| Advanced settings（建置和部署指令） | 不要改，維持 `npm run build` 和 `npm run deploy`。 |
+
+### 部署失敗怎麼辦
+
+- **出現「Cloudflare could not create the Git repository」**：通常是你的 GitHub 已經有同名的 repo。把頁面最上面的 repo 名稱改掉再試一次。
+- **建置紀錄最後寫著「D1 binding 'DB' references database '…' which was not found」**：Cloudflare 交給建置的是一個不存在的資料庫，
+  我們遇過在出錯後、同一頁重試時發生。關掉分頁，從部署按鈕重新開始。失敗那次留下的東西可以刪掉，也可以不管，放著不會壞，也不會收費：
+  Cloudflare 後台 Workers & Pages → 那個 Worker → Settings → Delete；Storage & databases → Workers KV → 那個 namespace → Delete；
+  GitHub 上那個新 repo → Settings → Delete this repository。
+- **網站打開後說根金鑰沒設定或格式不對**：照畫面上的步驟，到 Cloudflare 把 `AGENTOTP_SECRET` 換成正確的。設定完成之前換金鑰，不會遺失任何資料。
 
 ## 功能
 
@@ -106,22 +154,19 @@ curl -H "Authorization: Bearer abx_..." \
 - **iPhone 推播**要 iOS 16.4 以上，而且要先把 App 加入主畫面。
 - **沒有經過專業資安稽核**。請先看[威脅模型](THREAT_MODEL.md)：能控制 Cloudflare 帳號的人，就讀得到所有金鑰。
 
-## 部署
+## 用指令部署
 
-詳細步驟在 [docs/deploy.md](docs/deploy.md)。簡單版：
-
-1. 按上面的 **Deploy to Cloudflare**。Cloudflare 會把程式碼複製到你的 GitHub 帳號、建好 D1 資料庫和 KV，然後只問一個 secret：`AGENTOTP_SECRET`。四種產生方式列在上面部署按鈕的下方。**這把根金鑰一定要另外存進密碼管理器。**
-2. 建置完成後，Cloudflare 會停在建置紀錄的畫面。紀錄最後幾行寫著「AgentOTP is deployed」和你的網站網址 `https://<Worker 名稱>.<你的子網域>.workers.dev/`。打開它，在設定頁貼上根金鑰，再建立你的 Passkey。根金鑰只在瀏覽器裡使用，送出去的只有 HMAC 證明。
-3. 在「設定」邀請其他人，在「AI 連線」頁連接 agent。
-
-用指令部署：
+不用按鈕的話（細節見 [docs/deploy.md](docs/deploy.md#option-2-command-line)）。需要 Node.js 22 以上和 git。
 
 ```bash
+git clone https://github.com/kuanlinb/agentotp && cd agentotp
 npm ci
 npx wrangler login
-npx wrangler secret put AGENTOTP_SECRET   # 貼上根金鑰（產生方式見 docs/deploy.md）
+npx wrangler secret put AGENTOTP_SECRET   # 貼上根金鑰（產生方式見上面的「開始使用」）
 npm run deploy                           # 打包；第一次會建立 D1 和 KV，並套用資料表
 ```
+
+接著照「[開始使用](#開始使用)」的第 3 步做。要更新的話：`git pull`、`npm ci`、`npm run deploy`。
 
 ## 開發
 

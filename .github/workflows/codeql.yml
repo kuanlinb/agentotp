@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   analyze:
+    # Copies made by the Deploy to Cloudflare button are usually private, where code scanning is not available
+    if: github.repository == 'kuanlinb/agentotp'
     runs-on: ubuntu-latest
     permissions:
       actions: read

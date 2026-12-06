@@ -10,20 +10,26 @@ It is a self-hosted TOTP vault on the Cloudflare Workers free plan, with a passk
 
 ![An AI agent asks AgentOTP for a GitHub code with a reason, the phone shows the request, the owner allows it with a passkey, and the agent gets the code](docs/demo.gif)
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
+[繁體中文說明](README.zh-TW.md) · [Deploy guide](docs/deploy.md) · [Threat model](THREAT_MODEL.md) · [Backup and key rotation](docs/backup.md) · [Security policy](SECURITY.md)
 
-**Before you click, make your root secret.** The deploy page asks for it as `AGENTOTP_SECRET`, and you paste it
-once more on your new site to become its admin. Keep it in your password manager: without it, the codes in your vault
-cannot be decrypted.
+## Get started
+
+**You need:** a free Cloudflare account (no credit card), a GitHub account, a password manager, and the phone you
+will approve requests on. It takes about 10 minutes. Protect your Cloudflare and GitHub accounts with a passkey or
+2FA first: whoever controls them controls your vault.
+
+**1. Make your root secret and save it in your password manager.** It is the one key behind your vault. You paste it
+into Cloudflare in step 2 and once more on your new site in step 3. If you lose it, the codes in your vault cannot be
+recovered; anyone who gets it can take over your site, so keep it like a master password and never paste it into a
+chat or an issue.
 
 <details>
 <summary><b>Four ways to make it:</b> in your browser, on a Mac, on Windows, or with your password manager</summary>
 
-Pick one. Each makes 32 random bytes; then paste the secret into a new password-manager item and into
-`AGENTOTP_SECRET` on the deploy page.
+Pick one, then save the secret in a new password-manager item, for example "AgentOTP root secret".
 
-1. **In your browser (easiest):** open [the generator page](https://kuanlinb.github.io/agentotp/secret/) and press **Copy**. The secret is made in your
-   browser and the page sends nothing ([source](docs/secret/)).
+1. **In your browser (easiest):** open [the generator page](https://kuanlinb.github.io/agentotp/secret/) and press
+   **Copy**. The secret is made in your browser and the page sends nothing ([source](docs/secret/)).
 2. **On a Mac:** press <kbd>Cmd</kbd>+<kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>. Paste this line and
    press <kbd>Return</kbd>. Nothing is shown; the secret is now on your clipboard.
 
@@ -32,20 +38,43 @@ Pick one. Each makes 32 random bytes; then paste the secret into a new password-
    ```
 
 3. **On Windows:** press the <kbd>Windows</kbd> key, type `PowerShell`, press <kbd>Enter</kbd>. Paste this line
-   (right-click) and press <kbd>Enter</kbd>. Nothing is shown; the secret is now on your clipboard.
+   (<kbd>Ctrl</kbd>+<kbd>V</kbd>) and press <kbd>Enter</kbd>. Nothing is shown; the secret is now on your clipboard.
 
    ```powershell
    $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
    ```
 
-4. **With your password manager:** create a new password of at least 43 characters with only letters and digits
-   (turn symbols off).
+4. **With your password manager:** generate a new password of at least 43 characters.
 
-On Linux, `openssl rand -base64 32` prints one.
+On Linux, `openssl rand -base64 32` prints one. When it is saved, copy something else so the secret leaves your
+clipboard (clipboard history and sync can keep it).
 
 </details>
 
-[繁體中文說明](README.zh-TW.md) · [Deploy guide](docs/deploy.md) · [Threat model](THREAT_MODEL.md) · [Backup and key rotation](docs/backup.md) · [Security policy](SECURITY.md)
+**2. Deploy.** Click the button and sign in to Cloudflare.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
+
+On Cloudflare's page, paste the secret into `AGENTOTP_SECRET` and leave everything else as it is. In particular, do
+not turn on **Protect with Cloudflare Access**: it would block your AI agents. If you already have a repository called
+`agentotp` (for example a fork), change the repository name at the top. [Every field on that page,
+explained](docs/deploy.md#the-cloudflare-page-field-by-field).
+
+**3. Open your site on your phone.** When the build finishes, Cloudflare stays on the build log. Near its end, in a box
+of `====`, it says **AgentOTP is deployed** and gives your address, `https://<name>.<your-subdomain>.workers.dev`.
+Open it on the phone you will approve with, paste the root secret, and create your passkey. Nobody else can do this
+step before you: without the root secret the setup page refuses. Want your own domain instead? Set it up before this
+step ([custom domain](docs/deploy.md#custom-domain)); passkeys are bound to the address you set up on.
+
+**4. Install the app and turn on notifications.** iPhone (iOS 16.4 or later): in Safari, Share → Add to Home Screen,
+then open AgentOTP from the home screen and turn on notifications in Settings. Android and desktop: use the browser's
+install button.
+
+**5. Add your accounts and connect your AI** from the app: the vault walks you through both.
+
+**Later: updates.** Your copy on GitHub is a clone, so there is no "Sync fork" button. Instead open your copy →
+**Actions** → **Update AgentOTP** → **Run workflow**; Cloudflare redeploys by itself. To hear about new versions,
+click **Watch → Custom → Releases** on this repository. Details in [docs/deploy.md](docs/deploy.md#updating).
 
 ## What it does
 
@@ -122,27 +151,20 @@ Based on public documentation as of November 2026. Corrections are welcome in an
 - **No professional security audit.** Read the [threat model](THREAT_MODEL.md): whoever controls the Cloudflare
   account can read every secret.
 
-## Deploy
+## Deploy from the command line
 
-The short version; [docs/deploy.md](docs/deploy.md) has the details.
-
-1. Click **Deploy to Cloudflare** above. Cloudflare copies the repository to your GitHub account, creates the D1
-   database and KV namespace, and asks for one secret, `AGENTOTP_SECRET`. The four ways to make it are listed under the
-   button above.
-   **Keep that secret in your password manager.**
-2. When the build finishes, Cloudflare stays on the build log. Its last lines say **AgentOTP is deployed** and give
-   your site's address, `https://<worker-name>.<your-subdomain>.workers.dev/`. Open it, paste the root secret on the
-   setup page and create your passkey. The secret stays in the browser; the page only sends an HMAC proof.
-3. Invite other people from Settings. Connect agents from the AI connections page.
-
-From the command line instead:
+Instead of the button ([docs/deploy.md](docs/deploy.md#option-2-command-line) has the details). Needs Node.js 22 or
+later and git.
 
 ```bash
+git clone https://github.com/kuanlinb/agentotp && cd agentotp
 npm ci
 npx wrangler login
-npx wrangler secret put AGENTOTP_SECRET   # paste the root secret (ways to make one: docs/deploy.md)
+npx wrangler secret put AGENTOTP_SECRET   # paste the root secret (ways to make one: "Get started" above)
 npm run deploy                           # builds, creates D1 and KV on the first run, applies migrations
 ```
+
+Then continue with step 3 of [Get started](#get-started). To update: `git pull`, `npm ci`, `npm run deploy`.
 
 ## Develop
 

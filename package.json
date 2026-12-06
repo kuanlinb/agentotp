@@ -20,16 +20,16 @@
   "cloudflare": {
     "bindings": {
       "AGENTOTP_SECRET": {
-        "description": "Root secret: make it before you deploy. Easiest: open https://kuanlinb.github.io/agentotp/secret/ and press Copy. Prefer your own computer? Mac: `openssl rand -base64 32 | pbcopy` in Terminal. Windows and other ways: [step-by-step guide](https://github.com/kuanlinb/agentotp/blob/main/docs/deploy.md#option-1-deploy-to-cloudflare-button). **Save it in your password manager**, paste it here, and paste it once more on your new site to become its admin."
+        "description": "Required. Your root secret: 43 or more characters. No secret yet? Open https://kuanlinb.github.io/agentotp/secret/ and press Copy, or see [other ways](https://github.com/kuanlinb/agentotp#get-started). **Save it in your password manager first**: you paste it again on your new site, and without it your vault cannot be decrypted."
       },
       "DB": {
-        "description": "D1 database for users, encrypted TOTP secrets, connections and the audit log. Created automatically."
+        "description": "Leave on new: created automatically. Holds users, encrypted 2FA secrets, connections and the activity log."
       },
       "OAUTH_KV": {
-        "description": "KV namespace used by the OAuth library for MCP client tokens. Created automatically."
+        "description": "Leave on new: created automatically. Stores the MCP clients' OAuth tokens."
       },
       "RP_NAME": {
-        "description": "Name shown in passkey prompts (Face ID, Touch ID, password managers). Defaults to `AgentOTP`."
+        "description": "Optional, leave as is. The name shown in passkey prompts (Face ID, Touch ID, password managers)."
       }
     }
   },
