@@ -60,6 +60,13 @@ describe("ipKey", () => {
     expect(ipKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe(ipKey("2001:db8:1:2:1:1:1:1"));
     expect(ipKey("2001:db8:1:2::1")).not.toBe(ipKey("2001:db8:1:3::1"));
   });
+  it("same block gives the same key however the address is shortened", () => {
+    expect(ipKey("2001:db8::1")).toBe(ipKey("2001:0db8:0000:0000:5::1"));
+    expect(ipKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(ipKey("::1")).toBe("0:0:0:0::/64");
+    expect(ipKey("2001:DB8:0:7::9", 3)).toBe(ipKey("2001:db8::", 3));
+    expect(ipKey("2001:db8:1::", 3)).not.toBe(ipKey("2001:db8:2::", 3));
+  });
 });
 
 describe("csvCell", () => {

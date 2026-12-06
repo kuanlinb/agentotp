@@ -23,10 +23,41 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 - `scripts/offline-decrypt.mjs` no longer shows the backup passphrase as you type, and refuses backups whose key
   settings are outside the range the web app accepts.
 - New activity-log events: `invite.revoke`, `session.revoke_others`, `push.add`, `push.remove`.
+- Turning off an account's approval or access notifications, or a connection's "always ask", always needs passkey
+  re-authentication. These switches now accept only `true` or `false`; before, sending `0`, `null` or `""` turned
+  approval off without re-authentication.
+- OTP algorithm names are checked against the three supported names only. Before, names such as `constructor` passed
+  the check, and sharing such an account broke the other user's vault page. The vault page now also shows one
+  unreadable account as dashes instead of failing as a whole.
+- Adding a sixth push device, which removes the oldest one, needs passkey re-authentication, so a stolen session
+  cannot replace the owner's devices with its own.
+- The activity log no longer shows another user's IP address, location or browser (for example the person you share
+  an account with); it still shows who did what.
+- Sharing an account now needs the other user to accept it (migration `0006_share_accept.sql`; existing shares count
+  as accepted). Until then it is not in their vault and their activity is not logged for the owner. Each user can send
+  30 share invitations a day.
+- Accounts shared by a disabled user stop working for everyone they were shared with.
+- When only the grantee's connection has "always ask", the grantee approves the request instead of the account owner.
+  Approvals and "don't ask again" grants count only when they come from the person who has to approve.
+- More actions need passkey re-authentication: renaming an account, connection or passkey, removing a push device
+  from the list, switching a connection to all accounts, and signing out other devices. Several push subscriptions sent
+  at once can no longer push out the owner's devices.
+- Creating a recovery link notifies the user, and using it notifies their old devices before they are removed.
+  Recovery links, disabling a user and role changes appear in the affected user's activity log.
+- Approval requests from another user's AI no longer show that AI's IP address or browser.
+- Key rotation pages through accounts, so damaged rows no longer stop it partway. The admin disable switch and OAuth
+  consent accept only `true` or `false`. Opening `/authorize` repeatedly no longer piles up consent cookies.
+- New `DCR_DAILY_LIMIT` setting for the daily dynamic-registration limit; `0` turns registration off.
+- Invalid tokens on `/mcp` are counted in D1 like on `/api/v1`. The in-memory rate limiter no longer resets every
+  counter when it fills up. IPv6 addresses are grouped by prefix after expanding `::`, and new-connector registration
+  is limited per IPv6 /48. When the daily registration limit is reached, the error names the alternatives (URL-based
+  client ids, `abx_` tokens).
 
 ### Changed
 - `scripts/gen-secrets.mjs` now generates `AGENTOTP_SECRET` (and an optional `VAPID_SUBJECT`) instead of the
   legacy `ENC_KEYS`, and refuses to overwrite an existing file.
+- Scripts run wrangler with node directly instead of through a shell (`backup.mjs` used to split its SQL on Windows),
+  and create secret files with an exclusive create.
 - THREAT_MODEL.md: corrected the cookie-key derivation and the `/setup` claim rules, and documented that a user an
   account is shared with can add it to their own AI connections. READMEs no longer mention dark mode.
 

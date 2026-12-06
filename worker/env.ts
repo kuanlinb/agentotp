@@ -26,6 +26,8 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  /** 動態註冊（DCR）全站每天最多幾個新連接器，預設 100；"0" 會關掉動態註冊 */
+  DCR_DAILY_LIMIT?: string;
   /** 只在本機測試設定，會開放 /test/* */
   TEST_MODE?: string;
   OAUTH_PROVIDER: OAuthHelpers;

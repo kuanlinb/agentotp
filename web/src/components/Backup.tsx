@@ -220,14 +220,18 @@ export function KeysPanel() {
   const rekey = async () => {
     try {
       setLeft(stale);
-      let r: { done: number; failed: number; unreadable: number; push_key_failed: boolean; remaining: number };
-      // 至少呼叫一次：只有推播金鑰要重新加密時，帳號數是 0
+      let r: { done: number; failed: number; unreadable: number; push_key_failed: boolean; remaining: number; scanned: number; next: string | null };
+      let after: string | null = null;
+      let failed = 0;
+      // 至少呼叫一次：只有推播金鑰要重新加密時，帳號數是 0。用游標往後翻，解不開的那幾筆跳過，翻到底就停
       do {
-        r = await api<typeof r>("POST", "/app-api/admin/rekey");
+        r = await api<typeof r>("POST", "/app-api/admin/rekey", { after });
+        failed += r.failed;
+        after = r.next;
         setLeft(r.remaining - r.unreadable);
-      } while (r.remaining - r.unreadable > 0 && r.done > 0); // 沒有進展就停（例如資料損壞）
+      } while (r.scanned > 0 && r.remaining - r.unreadable > 0);
       if (r.remaining === 0 && !r.push_key_failed) toast.success(t.rekeyed);
-      else if (r.failed) toast.error(t.rekeyFailed(r.failed));
+      else if (failed) toast.error(t.rekeyFailed(failed));
       else toast.error(t.keepOld);
     } catch (e) {
       toast.error(errorMessage(e));

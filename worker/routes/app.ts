@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AccountRow, Env } from "../env";
 import type { AppEnv } from "./session";
-import { requireAdmin, requireSudo, requireUser } from "./session";
+import { hasSudo, requireAdmin, requireSudo, requireUser } from "./session";
 import { HttpError, b64url, now, randomBytes, randomId, reqMeta, sha256hex, userAgent } from "../lib/util";
 import { SHARED_ACCESS_EVENTS, audit, computeCode, connectionAccounts, dailyCounter, visibleAccounts } from "../lib/core";
 import type { Connection } from "../env";
@@ -37,16 +37,27 @@ app.get("/vault", async (c) => {
   const user = c.get("user");
   const accounts = await visibleAccounts(c.env, user.id);
   const { results: shares } = await c.env.DB.prepare(
-    `SELECT s.account_id, s.grantee_id, u.display_name FROM shares s JOIN accounts a ON a.id = s.account_id
+    `SELECT s.account_id, s.grantee_id, u.display_name, s.accepted_at IS NULL AS pending FROM shares s JOIN accounts a ON a.id = s.account_id
        JOIN users u ON u.id = s.grantee_id WHERE a.owner_id = ?`,
-  ).bind(user.id).all<{ account_id: string; grantee_id: string; display_name: string }>();
+  ).bind(user.id).all<{ account_id: string; grantee_id: string; display_name: string; pending: number }>();
+  // 別人想分享給我、我還沒接受的
+  const { results: invitations } = await c.env.DB.prepare(
+    `SELECT a.id AS account_id, a.issuer, a.label, u.display_name AS owner_name, s.created_at
+       FROM shares s JOIN accounts a ON a.id = s.account_id JOIN users u ON u.id = a.owner_id
+      WHERE s.grantee_id = ? AND s.accepted_at IS NULL AND u.disabled_at IS NULL ORDER BY s.created_at DESC LIMIT 100`,
+  ).bind(user.id).all();
   const items = await Promise.all(accounts.map(async (a) => ({
     id: a.id, digits: a.digits, algorithm: a.algorithm,
     require_approval: !!a.require_approval, notify_access: !!a.notify_access, owner_id: a.owner_id, owner_name: a.owner_name, mine: a.owner_id === user.id,
-    shared_with: shares.filter((s) => s.account_id === a.id).map((s) => ({ id: s.grantee_id, name: s.display_name })),
-    ...(await computeCode(c.env, a)),
+    shared_with: shares.filter((s) => s.account_id === a.id).map((s) => ({ id: s.grantee_id, name: s.display_name, pending: !!s.pending })),
+    // 一筆算不出來（金鑰版本不見、資料損壞）只標記那一筆，不讓整頁失敗
+    ...(await computeCode(c.env, a).catch((e: Error) => {
+      console.error("vault code failed", a.id, e.message);
+      const dash = "-".repeat(a.digits);
+      return { account_id: a.id, issuer: a.issuer, label: a.label, period: a.period, code: dash, next_code: dash, expires_in: a.period, error: "unreadable" };
+    })),
   })));
-  // 在 App 裡看碼要留紀錄（每人每個帳號每小時最多一筆）。先寫完才回應：紀錄寫不進去就不給碼
+  // 在 App 裡看碼要留紀錄（每人每個帳號每小時最多一筆），寫完才回應
   if (accounts.length) {
     const m = reqInfo(c);
     const t = now();
@@ -60,7 +71,7 @@ app.get("/vault", async (c) => {
     ).bind(t, user.id, m.ip, m.ua, m.country, m.city, m.network, JSON.stringify(accounts.map((a) => a.id))).run()
       .catch((e: Error) => console.error("code.view audit failed", e.message));
   }
-  return c.json({ server_time: Date.now(), accounts: items });
+  return c.json({ server_time: Date.now(), accounts: items, share_invitations: invitations });
 });
 
 /** 只列帳號、不算驗證碼（選帳號用，省 CPU） */
@@ -95,6 +106,13 @@ async function insertAccounts(env: Env, ownerId: string, list: OtpParams[]) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, ownerId, p.issuer || p.label, p.label, sec.secret_ct, sec.iv, sec.key_version, p.algorithm, p.digits, p.period, t, t)));
   return rows.map(({ id, p }) => ({ id, issuer: p.issuer || p.label, label: p.label }));
+}
+
+/** 開關只收 true/false：送 0、null 或 "" 不能被當成「沒有要關掉」而跳過重新驗證 */
+function optionalBool(v: unknown, name: string): boolean | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "boolean") throw new HttpError(400, `${name} must be true or false`, "bad_request");
+  return v;
 }
 
 const otpFailure = (e: unknown) => ({ code: e instanceof OtpError ? e.code : "invalid_uri", message: (e as Error).message });
@@ -152,14 +170,14 @@ app.get("/accounts/:id/activity", async (c) => {
   // 擁有者看全部；被分享者只看從分享開始之後的紀錄
   let since = 0;
   if (a.owner_id !== user.id) {
-    const s = await c.env.DB.prepare(`SELECT created_at FROM shares WHERE account_id = ? AND grantee_id = ?`).bind(id, user.id).first<{ created_at: number }>();
-    since = s?.created_at ?? Number.MAX_SAFE_INTEGER;
+    const s = await c.env.DB.prepare(`SELECT accepted_at FROM shares WHERE account_id = ? AND grantee_id = ?`).bind(id, user.id).first<{ accepted_at: number | null }>();
+    since = s?.accepted_at ?? Number.MAX_SAFE_INTEGER;
   }
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, l.ip, l.country, l.city, l.network, l.ua,
+    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, ${ownNetworkCols("?3")},
             cn.name AS connection_name, cn.kind AS connection_kind, u.display_name AS actor_name
        FROM audit_log l LEFT JOIN connections cn ON cn.id = l.connection_id LEFT JOIN users u ON u.id = l.actor_user_id
-      WHERE l.account_id = ? AND l.event IN ${SHARED_ACCESS_EVENTS} AND (l.ts >= ? OR l.actor_user_id = ?)
+      WHERE l.account_id = ?1 AND l.event IN ${SHARED_ACCESS_EVENTS} AND (l.ts >= ?2 OR l.actor_user_id = ?3)
       ORDER BY l.id DESC LIMIT 15`,
   ).bind(id, since, user.id).all();
   return c.json({ entries: results });
@@ -178,14 +196,18 @@ app.post("/accounts/:id/copied", async (c) => {
 
 app.patch("/accounts/:id", async (c) => {
   const a = await ownAccount(c, c.req.param("id"));
-  const body = await c.req.json<{ issuer?: string; label?: string; require_approval?: boolean; notify_access?: boolean }>();
-  const turningOffApproval = body.require_approval === false && a.require_approval;
-  if (turningOffApproval) requireSudo(c);
+  const body = await c.req.json<{ issuer?: string; label?: string; require_approval?: unknown; notify_access?: unknown }>();
+  const reqIn = optionalBool(body.require_approval, "require_approval");
+  const notifyIn = optionalBool(body.notify_access, "notify_access");
+  // 關掉審核或取碼通知都是放寬保護，要重新驗證
+  if ((reqIn === false && a.require_approval) || (notifyIn === false && a.notify_access)) requireSudo(c);
   const issuer = body.issuer !== undefined ? String(body.issuer).trim().slice(0, 100) : a.issuer;
   const label = body.label !== undefined ? String(body.label).trim().slice(0, 200) : a.label;
+  // 改名也要重新驗證：審核通知只顯示名稱，偷到登入狀態的人不能把「銀行」改成「測試帳號」騙你按允許
+  if (issuer !== a.issuer || label !== a.label) requireSudo(c);
   if (!issuer) throw new HttpError(400, "Service name is required", "empty_issuer");
-  const req = body.require_approval !== undefined ? (body.require_approval ? 1 : 0) : a.require_approval;
-  const notify = body.notify_access !== undefined ? (body.notify_access ? 1 : 0) : a.notify_access;
+  const req = reqIn !== undefined ? (reqIn ? 1 : 0) : a.require_approval;
+  const notify = notifyIn !== undefined ? (notifyIn ? 1 : 0) : a.notify_access;
   await c.env.DB.prepare(`UPDATE accounts SET issuer = ?, label = ?, require_approval = ?, notify_access = ?, updated_at = ? WHERE id = ?`)
     .bind(issuer, label, req, notify, now(), a.id).run();
   await audit(c.env, {
@@ -246,9 +268,31 @@ app.post("/accounts/:id/shares", async (c) => {
   if (!target || target.id === a.owner_id) throw new HttpError(400, "User not found", "invalid_user");
   const received = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM shares WHERE grantee_id = ?`).bind(target.id).first<{ n: number }>();
   if ((received?.n ?? 0) >= 100) throw new HttpError(400, "This user has reached the share limit (100)", "share_limit");
-  await c.env.DB.prepare(`INSERT OR IGNORE INTO shares (account_id, grantee_id, created_at) VALUES (?, ?, ?)`).bind(a.id, target.id, now()).run();
-  await audit(c.env, { actor_user_id: a.owner_id, owner_user_id: a.owner_id, actor_type: "user", account_id: a.id, event: "account.share", outcome: "ok", ...reqInfo(c), detail: { to: target.display_name } });
-  c.executionCtx.waitUntil(notifyUser(c.env, target.id, (tx) => ({ ...tx.shared(c.get("user").display_name, a.issuer), url: "/" })));
+  // 對方接受前不生效（accepted_at 是 NULL）：不會出現在對方的保險箱，也不會留下對方開 App 的紀錄
+  const r = await c.env.DB.prepare(`INSERT OR IGNORE INTO shares (account_id, grantee_id, created_at) VALUES (?, ?, ?)`).bind(a.id, target.id, now()).run();
+  if (r.meta.changes) {
+    // 每人每天最多送出 30 個分享邀請（分享、取消、再分享不能拿來一直推播給對方）
+    if (!(await dailyCounter(c.env, `share:${a.owner_id}`, 30))) {
+      await c.env.DB.prepare(`DELETE FROM shares WHERE account_id = ? AND grantee_id = ? AND accepted_at IS NULL`).bind(a.id, target.id).run();
+      throw new HttpError(429, "Daily share limit reached (30)", "share_daily_limit");
+    }
+    await audit(c.env, { actor_user_id: a.owner_id, owner_user_id: a.owner_id, actor_type: "user", account_id: a.id, event: "account.share", outcome: "ok", ...reqInfo(c), detail: { to: target.display_name } });
+    c.executionCtx.waitUntil(notifyUser(c.env, target.id, (tx) => ({ ...tx.shared(c.get("user").display_name, a.issuer), url: "/" })));
+  }
+  return c.json({ ok: true, pending: true });
+});
+
+/** 被分享的人接受分享；拒絕就用 DELETE /accounts/:id/shares/:自己的 id */
+app.post("/accounts/:id/shares/accept", async (c) => {
+  const user = c.get("user");
+  const id = c.req.param("id");
+  const r = await c.env.DB.prepare(
+    `UPDATE shares SET accepted_at = ? WHERE account_id = ? AND grantee_id = ? AND accepted_at IS NULL
+       AND EXISTS (SELECT 1 FROM accounts a JOIN users u ON u.id = a.owner_id WHERE a.id = shares.account_id AND u.disabled_at IS NULL)
+     RETURNING (SELECT owner_id FROM accounts WHERE id = shares.account_id) AS owner_id`,
+  ).bind(now(), id, user.id).first<{ owner_id: string }>();
+  if (!r) throw new HttpError(404, "Share invitation not found", "share_not_found");
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: r.owner_id, actor_type: "user", account_id: id, event: "share.accept", outcome: "ok", ...reqInfo(c) });
   return c.json({ ok: true });
 });
 
@@ -360,17 +404,22 @@ app.patch("/connections/:id", async (c) => {
   const conn = await c.env.DB.prepare(`SELECT * FROM connections WHERE id = ? AND user_id = ? AND revoked_at IS NULL`)
     .bind(c.req.param("id"), user.id).first<Connection>();
   if (!conn) throw new HttpError(404, "Connection not found", "connection_not_found");
-  const body = await c.req.json<{ all?: boolean; account_ids?: string[]; name?: string; always_ask?: boolean }>();
+  const body = await c.req.json<{ all?: unknown; account_ids?: string[]; name?: string; always_ask?: unknown }>();
+  const alwaysAsk = optionalBool(body.always_ask, "always_ask");
+  const all = optionalBool(body.all, "all");
+  // 改成「全部帳號」連之後新增的帳號也會開放，就算目前已經勾滿也算擴大
+  if (all === true && !conn.scope_all) requireSudo(c);
   // 關掉「一律要審核」等於放寬權限，要重新驗證
-  if (body.always_ask === false && conn.always_ask) requireSudo(c);
+  if (alwaysAsk === false && conn.always_ask) requireSudo(c);
   // 擴大範圍（多了任何目前連不到的帳號）需要重新驗證；縮小不用
-  if ((body.all !== undefined || body.account_ids) && (await widensScope(c.env, user.id, conn, !!body.all, body.account_ids || []))) requireSudo(c);
+  if ((all !== undefined || body.account_ids) && (await widensScope(c.env, user.id, conn, !!all, body.account_ids || []))) requireSudo(c);
+  if (body.name && String(body.name).slice(0, 40) !== conn.name) requireSudo(c);
   if (body.name) await c.env.DB.prepare(`UPDATE connections SET name = ? WHERE id = ?`).bind(String(body.name).slice(0, 40), conn.id).run();
-  if (body.always_ask !== undefined) await c.env.DB.prepare(`UPDATE connections SET always_ask = ? WHERE id = ?`).bind(body.always_ask ? 1 : 0, conn.id).run();
-  if (body.all !== undefined || body.account_ids) await setConnectionAccounts(c.env, user.id, conn.id, !!body.all, body.account_ids || []);
+  if (alwaysAsk !== undefined) await c.env.DB.prepare(`UPDATE connections SET always_ask = ? WHERE id = ?`).bind(alwaysAsk ? 1 : 0, conn.id).run();
+  if (all !== undefined || body.account_ids) await setConnectionAccounts(c.env, user.id, conn.id, !!all, body.account_ids || []);
   await audit(c.env, {
     actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", connection_id: conn.id, event: "connection.update", outcome: "ok", ...reqInfo(c),
-    ...(body.always_ask !== undefined && { detail: { always_ask: body.always_ask } }),
+    ...(alwaysAsk !== undefined && { detail: { always_ask: alwaysAsk } }),
   });
   return c.json({ ok: true });
 });
@@ -400,6 +449,10 @@ const AUDIT_KINDS: Record<string, string> = {
   problems: `l.outcome IN ('denied', 'error', 'pending') OR l.event IN ('approval.deny', 'account.export', 'connection.revoke', 'passkey.recovery')`,
 };
 
+/** 別的使用者（分享的另一方、管理員）做的事，只顯示誰、做了什麼，不顯示對方的 IP、地點和瀏覽器 */
+const ownNetworkCols = (viewer: string) => ["ip", "ua", "country", "city", "network"]
+  .map((k) => `CASE WHEN l.actor_user_id IS NULL OR l.actor_user_id = ${viewer} THEN l.${k} END AS ${k}`).join(", ");
+
 async function queryAudit(c: Context<AppEnv>, limit: number) {
   const user = c.get("user");
   const q = c.req.query();
@@ -410,7 +463,7 @@ async function queryAudit(c: Context<AppEnv>, limit: number) {
   if (q.connection) add("l.connection_id = ?", q.connection);
   if (q.actor) add("l.actor_user_id = ?", q.actor);
   if (q.since && Number.isFinite(Number(q.since))) add("l.ts >= ?", Number(q.since));
-  if (q.kind && AUDIT_KINDS[q.kind]) filters.push(`(${AUDIT_KINDS[q.kind]})`);
+  if (q.kind && Object.prototype.hasOwnProperty.call(AUDIT_KINDS, q.kind)) filters.push(`(${AUDIT_KINDS[q.kind]})`);
   const f = filters.join(" AND ");
   // 看得到的紀錄 = 自己做的 ∪ 別人對自己帳號做的 ∪ 被分享帳號上（分享之後）的取用事件。三段各自走索引，避免掃整張表
   const visibleIds = `
@@ -418,10 +471,10 @@ async function queryAudit(c: Context<AppEnv>, limit: number) {
     UNION
     SELECT id FROM (SELECT l.id FROM audit_log l WHERE l.owner_user_id = ?1 AND ${f} ORDER BY l.id DESC LIMIT ${limit})
     UNION
-    SELECT id FROM (SELECT l.id FROM shares s JOIN audit_log l ON l.account_id = s.account_id AND l.ts >= s.created_at
+    SELECT id FROM (SELECT l.id FROM shares s JOIN audit_log l ON l.account_id = s.account_id AND s.accepted_at IS NOT NULL AND l.ts >= s.accepted_at
                      WHERE s.grantee_id = ?1 AND l.event IN ${SHARED_ACCESS_EVENTS} AND ${f} ORDER BY l.id DESC LIMIT ${limit})`;
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, l.ip, l.ua, l.country, l.city, l.network, l.detail, l.account_id, l.connection_id,
+    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, ${ownNetworkCols("?1")}, l.detail, l.account_id, l.connection_id,
             l.actor_user_id, a.issuer AS account_issuer, a.label AS account_label, cn.name AS connection_name, cn.kind AS connection_kind,
             u.display_name AS actor_name
        FROM audit_log l
@@ -436,7 +489,7 @@ async function queryAudit(c: Context<AppEnv>, limit: number) {
 
 app.get("/audit", async (c) => c.json({ entries: await queryAudit(c, 50) }));
 
-/** 匯出成 CSV（最多 5000 筆），出事時留證據用 */
+/** 匯出成 CSV（最多 2000 筆），出事時留證據用 */
 app.get("/audit.csv", async (c) => {
   const rows = await queryAudit(c, 2000);
   const cols = ["ts", "event", "outcome", "actor_type", "actor_name", "connection_name", "connection_kind", "account_issuer", "account_label",
@@ -457,7 +510,7 @@ app.get("/audit.csv", async (c) => {
 
 app.get("/approvals", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT ap.id, ap.status, ap.created_at, ap.expires_at, ap.ip, ap.reason, a.issuer, a.label, cn.name AS connection_name, u.display_name AS requester
+    `SELECT ap.id, ap.status, ap.created_at, ap.expires_at, CASE WHEN cn.user_id = ap.owner_id THEN ap.ip END AS ip, ap.reason, a.issuer, a.label, cn.name AS connection_name, u.display_name AS requester
        FROM approvals ap JOIN accounts a ON a.id = ap.account_id JOIN connections cn ON cn.id = ap.connection_id
        JOIN users u ON u.id = cn.user_id
       WHERE ap.owner_id = ? AND ap.status = 'pending' AND ap.expires_at > ? ORDER BY ap.created_at DESC`,
@@ -467,7 +520,8 @@ app.get("/approvals", async (c) => {
 
 app.get("/approvals/:id", async (c) => {
   const row = await c.env.DB.prepare(
-    `SELECT ap.id, ap.status, ap.created_at, ap.expires_at, ap.ip, ap.ua, ap.reason, a.issuer, a.label, cn.name AS connection_name, cn.kind,
+    `SELECT ap.id, ap.status, ap.created_at, ap.expires_at, CASE WHEN cn.user_id = ap.owner_id THEN ap.ip END AS ip,
+            CASE WHEN cn.user_id = ap.owner_id THEN ap.ua END AS ua, ap.reason, a.issuer, a.label, cn.name AS connection_name, cn.kind,
             cn.user_id = ap.owner_id AS own_connection, u.display_name AS requester
        FROM approvals ap JOIN accounts a ON a.id = ap.account_id JOIN connections cn ON cn.id = ap.connection_id
        JOIN users u ON u.id = cn.user_id WHERE ap.id = ? AND ap.owner_id = ?`,
@@ -560,12 +614,26 @@ app.post("/push/subscribe", async (c) => {
   const user = c.get("user");
   // 同一個瀏覽器換帳號登入時，推播網址會一樣：記錄下來，不要靜默改綁
   const prev = await c.env.DB.prepare(`SELECT user_id FROM push_subs WHERE endpoint = ?`).bind(ep).first<{ user_id: string }>();
+  // 已經有 5 台時，新裝置會擠掉最舊的那台：要重新驗證，偷到登入狀態的人才不能把擁有者的裝置換成自己的
+  if (!prev || prev.user_id !== user.id) {
+    const n = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?`).bind(user.id).first<{ n: number }>();
+    if ((n?.n ?? 0) >= 5) requireSudo(c);
+  }
   await c.env.DB.prepare(
     `INSERT INTO push_subs (id, user_id, endpoint, p256dh, auth, ua, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, failures = 0`,
   ).bind(randomId(), user.id, ep, subscription.keys.p256dh, subscription.keys.auth, userAgent(c.req.raw), now()).run();
+  const isNew = !prev || prev.user_id !== user.id;
+  if (isNew && !hasSudo(c)) {
+    // 寫入後再數一次：同時送出好幾個新訂閱時，前面的檢查每個都會看到少於 5 台
+    const n = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?`).bind(user.id).first<{ n: number }>();
+    if ((n?.n ?? 0) > 5) {
+      await c.env.DB.prepare(`DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?`).bind(ep, user.id).run();
+      requireSudo(c);
+    }
+  }
   // 網頁每次開啟都會重新訂閱：只有新裝置或從別的使用者改綁過來時才寫紀錄
-  if (!prev || prev.user_id !== user.id) {
+  if (isNew) {
     await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "push.add", outcome: "ok", ...reqInfo(c),
       ...(prev && { detail: { moved_from_another_user: true } }) });
   }
@@ -583,6 +651,8 @@ app.get("/push/devices", async (c) => {
 });
 
 app.delete("/push/devices/:id", async (c) => {
+  // 從裝置清單刪別台要重新驗證：偷到登入狀態的人不能把擁有者的通知裝置清掉
+  requireSudo(c);
   const user = c.get("user");
   const r = await c.env.DB.prepare(`DELETE FROM push_subs WHERE id = ? AND user_id = ?`).bind(c.req.param("id"), user.id).run();
   if (r.meta.changes) await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "push.remove", outcome: "ok", ...reqInfo(c) });
@@ -633,6 +703,8 @@ app.delete("/passkeys/:id", async (c) => {
 });
 
 app.patch("/passkeys/:id", async (c) => {
+  // 改名要重新驗證：不能把兩把 Passkey 的名字對調，誘導你刪錯
+  requireSudo(c);
   const user = c.get("user");
   const { name } = await c.req.json<{ name: string }>();
   const clean = String(name || "").trim().slice(0, 40);
@@ -652,6 +724,8 @@ app.get("/sessions", async (c) => {
 });
 
 app.post("/sessions/revoke-others", async (c) => {
+  // 偷到登入狀態的人不能把真正的擁有者踢出去、自己留著
+  requireSudo(c);
   const user = c.get("user");
   const r = await c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id_hash != ? AND revoked_at IS NULL`)
     .bind(now(), user.id, c.get("sessionHash")).run();
@@ -678,12 +752,14 @@ app.get("/admin/keys", requireAdmin, async (c) => {
 // 每次最多重新加密 25 筆（免費方案每次請求的 CPU 有限），網頁會一直呼叫到 remaining = 0
 app.post("/admin/rekey", requireAdmin, async (c) => {
   requireSudo(c);
+  // 游標：解不開的那幾筆會留在原地，下一次從這批最後一筆之後繼續，不會一直卡在同一批
+  const body = await c.req.json<{ after?: string }>().catch(() => ({} as { after?: string }));
   const current = await currentKeyVersion(c.env);
   // 只處理金鑰環裡還有舊金鑰的帳號；缺金鑰的另外回報（unreadable），不會讓整批卡住
   const known = JSON.stringify([...(await keyring(c.env)).keys.keys()]);
   const { results } = await c.env.DB.prepare(
-    `SELECT * FROM accounts WHERE key_version != ? AND key_version IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 25`,
-  ).bind(current, known).all<AccountRow>();
+    `SELECT * FROM accounts WHERE key_version != ? AND key_version IN (SELECT value FROM json_each(?)) AND id > ? ORDER BY id LIMIT 25`,
+  ).bind(current, known, String(body.after || "")).all<AccountRow>();
   const stmts = [];
   let failed = 0;
   for (const a of results) {
@@ -704,7 +780,8 @@ app.post("/admin/rekey", requireAdmin, async (c) => {
   if (stmts.length) {
     await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: null, actor_type: "user", event: "instance.rekey", outcome: "ok", ...reqInfo(c), detail: { count: stmts.length, failed, to: current } });
   }
-  return c.json({ done: stmts.length, failed, unreadable: left?.unreadable ?? 0, push_key_failed: pushKeyFailed, remaining: left?.n ?? 0, current });
+  return c.json({ done: stmts.length, failed, unreadable: left?.unreadable ?? 0, push_key_failed: pushKeyFailed, remaining: left?.n ?? 0, current,
+    scanned: results.length, next: results.at(-1)?.id ?? null });
 });
 
 app.get("/admin/users", requireAdmin, async (c) => {
@@ -735,7 +812,9 @@ app.post("/admin/invites", requireAdmin, async (c) => {
     `INSERT INTO invites (id, token_hash, kind, role, target_user_id, note, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, await sha256hex(token), kind, body.role === "admin" ? "admin" : "user", kind === "recovery" ? body.target_user_id : null,
     String(body.note || "").slice(0, 60) || null, user.id, now(), now() + (kind === "recovery" ? 3600 : 86400)).run();
-  await audit(c.env, { actor_user_id: user.id, actor_type: "user", event: "invite.create", outcome: "ok", ...reqInfo(c), detail: { kind, note: body.note } });
+  const target = kind === "recovery" ? String(body.target_user_id) : null;
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: target, actor_type: "user", event: "invite.create", outcome: "ok", ...reqInfo(c), detail: { kind, note: body.note } });
+  if (target) c.executionCtx.waitUntil(notifyUser(c.env, target, (tx) => ({ ...tx.recoveryInvite(), url: "/settings" })));
   return c.json({ id, url: `${c.env.ORIGIN}/invite#${token}` }, 201);
 });
 
@@ -751,7 +830,9 @@ app.post("/admin/users/:id/disable", requireAdmin, async (c) => {
   requireSudo(c);
   const id = c.req.param("id");
   if (id === c.get("user").id) throw new HttpError(400, "You cannot disable yourself", "cannot_disable_self");
-  const { disabled } = await c.req.json<{ disabled: boolean }>();
+  const { disabled: d } = await c.req.json<{ disabled?: unknown }>();
+  const disabled = optionalBool(d, "disabled");
+  if (disabled === undefined) throw new HttpError(400, "disabled must be true or false", "bad_request");
   await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE users SET disabled_at = ? WHERE id = ?`).bind(disabled ? now() : null, id),
     ...(disabled ? [
@@ -759,7 +840,7 @@ app.post("/admin/users/:id/disable", requireAdmin, async (c) => {
       c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ?`).bind(id),
     ] : []),
   ]);
-  await audit(c.env, { actor_user_id: c.get("user").id, actor_type: "user", event: disabled ? "user.disable" : "user.enable", outcome: "ok", ...reqInfo(c), detail: { user: id } });
+  await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: id, actor_type: "user", event: disabled ? "user.disable" : "user.enable", outcome: "ok", ...reqInfo(c), detail: { user: id } });
   return c.json({ ok: true });
 });
 
@@ -771,7 +852,7 @@ app.patch("/admin/users/:id", requireAdmin, async (c) => {
   if (role !== "admin" && role !== "user") throw new HttpError(400, "role must be admin or user", "invalid_role");
   const r = await c.env.DB.prepare(`UPDATE users SET role = ? WHERE id = ?`).bind(role, id).run();
   if (r.meta.changes !== 1) throw new HttpError(404, "User not found", "invalid_user");
-  await audit(c.env, { actor_user_id: c.get("user").id, actor_type: "user", event: "user.role", outcome: "ok", ...reqInfo(c), detail: { user: id, role } });
+  await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: id, actor_type: "user", event: "user.role", outcome: "ok", ...reqInfo(c), detail: { user: id, role } });
   return c.json({ ok: true });
 });
 
@@ -826,7 +907,8 @@ app.get("/oauth/:rid", async (c) => {
 app.post("/oauth/:rid", async (c) => {
   const user = c.get("user");
   const rid = c.req.param("rid");
-  const body = await c.req.json<{ approve: boolean; name?: string; all?: boolean; account_ids?: string[] }>();
+  const body = await c.req.json<{ approve: unknown; name?: string; all?: boolean; account_ids?: string[] }>();
+  if (typeof body.approve !== "boolean") throw new HttpError(400, "approve must be true or false", "bad_request");
   const { authRequest, consent } = await loadOauthRequest(c, rid);
   if (body.approve) {
     // 先檢查（可能要求重新驗證），通過後才把授權要求用掉

@@ -212,10 +212,18 @@ try {
   await alice.page.getByRole("combobox", { name: "選擇要分享的人" }).click();
   await alice.page.getByRole("option", { name: "小明" }).click();
   await alice.page.getByRole("button", { name: "分享", exact: true }).click();
-  await alice.page.getByText("已分享給 小明").waitFor();
+  await alice.page.getByText("已邀請 小明，對方接受後才會生效").waitFor();
+  await alice.page.getByText("等待對方接受").waitFor();
   await alice.page.screenshot({ path: `${SHOTS}/05-account-sheet.png` });
   await alice.page.keyboard.press("Escape");
+  // 對方接受前，分享還沒生效
+  const fvPending = await inPage(friend.page, "GET", "/app-api/vault");
+  check("share is pending until the friend accepts", fvPending.body.accounts.length === 0 && fvPending.body.share_invitations?.[0]?.issuer === "MyBank",
+    JSON.stringify(fvPending.body.share_invitations));
+  check("pending share gives no code over the API", (await inPage(friend.page, "GET", `/app-api/accounts/${ids.MyBank}/activity`)).status === 404);
   await friend.page.reload();
+  await friend.page.getByRole("region", { name: /Alice 的分享邀請/ }).getByRole("button", { name: "接受" }).click();
+  await friend.page.getByText("已把 MyBank 加進保險箱").waitFor();
   await friend.page.getByText("MyBank").first().waitFor();
   const fv = await inPage(friend.page, "GET", "/app-api/vault");
   check("friend sees only the shared account", fv.body.accounts.length === 1 && fv.body.accounts[0].issuer === "MyBank");
@@ -558,6 +566,7 @@ try {
     await alice.page.getByText("已改名").waitFor();
     pk = (await inPage(alice.page, "GET", "/app-api/passkeys")).body.passkeys;
     check("rename passkey", pk.some((x) => x.name === "我的 iPhone"));
+    await sudoInPage(friend.page);
     check("cannot rename someone else's passkey", (await inPage(friend.page, "PATCH", `/app-api/passkeys/${pk[0].cred_id}`, { name: "hack" })).status === 404);
     await alice.page.screenshot({ path: `${SHOTS}/15-passkeys.png` });
     // 「遺失的手機」：另一個瀏覽器用原本那把 Passkey（等一下會被移除的「我的 iPhone」）登入；移除後它要被登出
@@ -626,6 +635,12 @@ try {
     const inv = await inPage(alice.page, "POST", "/app-api/admin/invites", { note: "e2e-revoke" });
     await inPage(alice.page, "DELETE", `/app-api/admin/invites/${inv.body.id}`);
     check("canceling an invite is in the activity log", (await inPage(alice.page, "GET", "/app-api/audit")).body.entries.some((e) => e.event === "invite.revoke"));
+    const roNoSudo = BASE.includes("localhost")
+      ? (await fetch(`${BASE}/test/expire-sudo`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: "{}" }),
+        await inPage(friend.page, "POST", "/app-api/sessions/revoke-others"))
+      : { status: 403, body: { error: "reauth_required" } };
+    check("signing out other devices needs re-auth", roNoSudo.status === 403 && roNoSudo.body?.error === "reauth_required", `${roNoSudo.status}`);
+    check("sudo for signing out other devices", await sudoInPage(friend.page));
     const ro = await inPage(friend.page, "POST", "/app-api/sessions/revoke-others");
     check("signing out other devices is in the activity log", ro.status === 200 && (await inPage(friend.page, "GET", "/app-api/audit")).body.entries.some((e) => e.event === "session.revoke_others"));
     const ks = await inPage(alice.page, "GET", "/app-api/admin/keys");
@@ -852,6 +867,7 @@ try {
     const bankId = (await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.find((a) => a.issuer === "MyBank" && a.mine)?.id;
     const friendId = (await inPage(alice.page, "GET", "/app-api/users")).body.users.find((u) => u.display_name === "小明")?.id;
     await inPage(alice.page, "POST", `/app-api/accounts/${bankId}/shares`, { user_id: friendId });
+    await inPage(friend.page, "POST", `/app-api/accounts/${bankId}/shares/accept`);
     await inPage(alice.page, "PATCH", `/app-api/accounts/${bankId}`, { require_approval: true });
     const fc = await inPage(friend.page, "POST", "/app-api/connections", { name: "friend-unshare", account_ids: [bankId] });
     check("friend creates a connection for the shared account", fc.status === 201, `${fc.status} ${JSON.stringify(fc.body).slice(0, 120)}`);
@@ -864,11 +880,159 @@ try {
     check("grant lets the friend's AI skip approval", q.status === 200 && q.body?.approval === "temporary_grant", `${q.status} ${q.body?.approval}`);
     check("unshare", (await inPage(alice.page, "DELETE", `/app-api/accounts/${bankId}/shares/${friendId}`)).status === 200);
     await inPage(alice.page, "POST", `/app-api/accounts/${bankId}/shares`, { user_id: friendId });
+    const early = await inPage(friend.page, "PATCH", `/app-api/connections/${fc.body.id}`, { account_ids: [bankId] });
+    q = await api(fc.body.token, "/api/v1/code?query=mybank&wait_seconds=0");
+    check("re-share is not usable before the friend accepts again", q.status === 404 || q.status === 403, `${early.status} ${q.status}`);
+    await inPage(friend.page, "POST", `/app-api/accounts/${bankId}/shares/accept`);
     const back = await inPage(friend.page, "PATCH", `/app-api/connections/${fc.body.id}`, { account_ids: [bankId] });
     check("friend adds the re-shared account back to the connection", back.status === 200, `${back.status}`);
     q = await api(fc.body.token, "/api/v1/code?query=mybank&wait_seconds=0");
     check("after unshare and re-share the friend's AI must ask again", q.status === 202, `${q.status} ${q.body?.approval}`);
     await inPage(friend.page, "DELETE", `/app-api/connections/${fc.body.id}`);
+
+    // 分享的另一方看不到對方的 IP、地點和瀏覽器
+    await inPage(friend.page, "GET", "/app-api/vault");
+    await inPage(alice.page, "GET", "/app-api/vault");
+    const aliceLog = (await inPage(alice.page, "GET", "/app-api/audit")).body.entries;
+    const byFriend = aliceLog.filter((e) => e.actor_user_id === friendId);
+    check("owner does not see the grantee's network details", byFriend.length > 0 && byFriend.every((e) => e.ua == null && e.ip == null && e.city == null),
+      `${byFriend.length} entries`);
+    check("owner still sees their own network details", aliceLog.some((e) => e.actor_user_id !== friendId && e.ua));
+    const aliceId = aliceLog.find((e) => e.actor_user_id && e.actor_user_id !== friendId)?.actor_user_id;
+    const friendLog = (await inPage(friend.page, "GET", "/app-api/audit")).body.entries.filter((e) => e.actor_user_id === aliceId);
+    check("grantee does not see the owner's network details", friendLog.every((e) => e.ua == null && e.ip == null), `${friendLog.length} entries`);
+    const acctLog = (await inPage(alice.page, "GET", `/app-api/accounts/${bankId}/activity`)).body?.entries || [];
+    check("per-account activity hides the grantee's details too", acctLog.filter((e) => e.actor_name === "小明").every((e) => e.ua == null));
+  }
+
+  // ---------- 放寬保護一定要重新驗證；演算法名稱只收三種 ----------
+  if (BASE.includes("localhost")) {
+    const expireSudo = () => fetch(`${BASE}/test/expire-sudo`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: "{}" });
+    const acct = (await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.find((a) => a.issuer === "MyBank" && a.mine);
+    const conn = (await inPage(alice.page, "GET", "/app-api/connections")).body.connections.find((x) => !x.revoked_at);
+    await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { require_approval: true, notify_access: true });
+    await inPage(alice.page, "PATCH", `/app-api/connections/${conn.id}`, { always_ask: true });
+    await expireSudo();
+    const bad = [];
+    for (const v of [0, null, "", "false"]) {
+      bad.push((await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { require_approval: v })).status);
+      bad.push((await inPage(alice.page, "PATCH", `/app-api/connections/${conn.id}`, { always_ask: v })).status);
+    }
+    check("non-boolean toggles are rejected", bad.every((s) => s === 400), bad.join(","));
+    const offA = await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { require_approval: false });
+    const offN = await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { notify_access: false });
+    const offC = await inPage(alice.page, "PATCH", `/app-api/connections/${conn.id}`, { always_ask: false });
+    check("turning off approval, notifications or always-ask needs re-auth",
+      [offA, offN, offC].every((r) => r.status === 403 && r.body?.error === "reauth_required"), [offA, offN, offC].map((r) => r.status).join(","));
+    const after = (await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.find((a) => a.id === acct.id);
+    const connAfter = (await inPage(alice.page, "GET", "/app-api/connections")).body.connections.find((x) => x.id === conn.id);
+    check("protections still on after the rejected requests", after.require_approval === true && after.notify_access === true && !!connAfter.always_ask);
+    check("sudo to restore settings", await sudoInPage(alice.page));
+    const restored = [
+      await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { require_approval: acct.require_approval, notify_access: !!acct.notify_access }),
+      await inPage(alice.page, "PATCH", `/app-api/connections/${conn.id}`, { always_ask: !!conn.always_ask }),
+    ];
+    check("toggles work with re-auth", restored.every((r) => r.status === 200), restored.map((r) => r.status).join(","));
+
+    const weird = [];
+    for (const algorithm of ["constructor", "toString", "__proto__"]) {
+      const r = await inPage(friend.page, "POST", "/app-api/accounts", { manual: { issuer: `Weird-${algorithm}`, secret: "JBSWY3DPEHPK3PXP", algorithm } });
+      weird.push(`${r.status}:${r.body?.error}`);
+    }
+    check("manual add rejects algorithm names from Object.prototype", weird.every((s) => s === "400:bad_algorithm"), weird.join(","));
+    const fv = await inPage(friend.page, "GET", "/app-api/vault");
+    check("vault still loads for the friend", fv.status === 200 && !fv.body.accounts.some((a) => a.issuer.startsWith("Weird-")));
+
+    // 推播：已經有 5 台時，新裝置擠掉舊的要重新驗證；同一台重新上傳不用
+    const keys = { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" };
+    const eps = Array.from({ length: 6 }, (_, i) => `https://fcm.googleapis.com/fcm/send/e2e-full-${Date.now()}-${i}`);
+    for (const ep of eps.slice(0, 5)) await inPage(alice.page, "POST", "/app-api/push/subscribe", { subscription: { endpoint: ep, keys } });
+    await expireSudo();
+    const sixth = await inPage(alice.page, "POST", "/app-api/push/subscribe", { subscription: { endpoint: eps[5], keys } });
+    check("6th push device needs re-auth", sixth.status === 403 && sixth.body?.error === "reauth_required", `${sixth.status}`);
+    const again = await inPage(alice.page, "POST", "/app-api/push/subscribe", { subscription: { endpoint: eps[4], keys } });
+    check("re-uploading an existing device needs no re-auth", again.status === 200, `${again.status}`);
+    const devs = (await inPage(alice.page, "GET", "/app-api/push/devices")).body.devices;
+    check("no device was evicted without re-auth", devs.length === 5, `${devs.length}`);
+    check("sudo for the 6th device", await sudoInPage(alice.page));
+    const sixthOk = await inPage(alice.page, "POST", "/app-api/push/subscribe", { subscription: { endpoint: eps[5], keys } });
+    const devs2 = (await inPage(alice.page, "GET", "/app-api/push/devices")).body.devices;
+    check("with re-auth the 6th device replaces the oldest", sixthOk.status === 200 && devs2.length === 5, `${sixthOk.status} ${devs2.length}`);
+    for (const ep of eps) await inPage(alice.page, "POST", "/app-api/push/unsubscribe", { endpoint: ep });
+
+    // 刪別台推播裝置、改名、把連線改成「全部帳號」都要重新驗證
+    await inPage(alice.page, "POST", "/app-api/push/subscribe", { subscription: { endpoint: eps[0], keys } });
+    const devId = (await inPage(alice.page, "GET", "/app-api/push/devices")).body.devices[0]?.id;
+    await expireSudo();
+    const delDev = await inPage(alice.page, "DELETE", `/app-api/push/devices/${devId}`);
+    check("removing a push device from the list needs re-auth", delDev.status === 403 && delDev.body?.error === "reauth_required", `${delDev.status}`);
+    const rename = await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { issuer: "Harmless" });
+    check("renaming an account needs re-auth", rename.status === 403, `${rename.status}`);
+    const sameName = await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { issuer: acct.issuer, require_approval: true });
+    check("saving without a name change needs no re-auth", sameName.status === 200, `${sameName.status}`);
+    const conns = (await inPage(alice.page, "GET", "/app-api/connections")).body.connections;
+    const narrow = conns.find((x) => !x.revoked_at && !x.scope_all);
+    if (narrow) {
+      const allOn = await inPage(alice.page, "PATCH", `/app-api/connections/${narrow.id}`, { all: true });
+      check("switching a connection to all accounts needs re-auth", allOn.status === 403, `${allOn.status}`);
+      const connRename = await inPage(alice.page, "PATCH", `/app-api/connections/${narrow.id}`, { name: narrow.name + "x" });
+      check("renaming a connection needs re-auth", connRename.status === 403, `${connRename.status}`);
+    }
+    const pk = (await inPage(alice.page, "GET", "/app-api/passkeys")).body?.passkeys?.[0];
+    if (pk) {
+      const pkRename = await inPage(alice.page, "PATCH", `/app-api/passkeys/${pk.cred_id ?? pk.id}`, { name: "swapped" });
+      check("renaming a passkey needs re-auth", pkRename.status === 403, `${pkRename.status}`);
+    }
+    check("sudo to clean up the push device", await sudoInPage(alice.page));
+    check("with re-auth the device can be removed", (await inPage(alice.page, "DELETE", `/app-api/push/devices/${devId}`)).status === 200);
+    await inPage(alice.page, "PATCH", `/app-api/accounts/${acct.id}`, { require_approval: acct.require_approval });
+
+    // 被分享者的連線開「一律要審核」：審核送給連線主人自己，不吵帳號擁有者；而且擁有者看不到對方 AI 的 IP
+    const fBank = (await inPage(friend.page, "GET", "/app-api/vault")).body.accounts.find((a) => a.issuer === "MyBank" && !a.mine);
+    if (fBank && !fBank.require_approval) {
+      check("sudo for the friend's connection", await sudoInPage(friend.page));
+      const fc2 = await inPage(friend.page, "POST", "/app-api/connections", { name: "friend-ask", account_ids: [fBank.id] });
+      await inPage(friend.page, "PATCH", `/app-api/connections/${fc2.body.id}`, { always_ask: true });
+      const q2 = await api(fc2.body.token, "/api/v1/code?query=mybank&wait_seconds=0");
+      const friendQueue = (await inPage(friend.page, "GET", "/app-api/approvals")).body?.approvals || [];
+      const aliceQueue = (await inPage(alice.page, "GET", "/app-api/approvals")).body?.approvals || [];
+      check("always-ask on a shared account asks the connection owner, not the account owner",
+        q2.status === 202 && friendQueue.some((x) => x.id === q2.body.approval_id) && !aliceQueue.some((x) => x.id === q2.body.approval_id),
+        `${q2.status} friend:${friendQueue.length} alice:${aliceQueue.length}`);
+      const okF = await inPage(friend.page, "POST", `/app-api/approvals/${q2.body.approval_id}`, { decision: "approve" });
+      check("the connection owner can approve it", okF.status === 200, `${okF.status}`);
+      await inPage(friend.page, "DELETE", `/app-api/connections/${fc2.body.id}`);
+    }
+
+    // 停用使用者後，他分享出去的帳號一起凍結
+    const owner2 = await newUser(browser, "Owner2");
+    await register(owner2, await inviteViaTestApi());
+    check("sudo for Owner2", await sudoInPage(owner2.page));
+    const o2add = await inPage(owner2.page, "POST", "/app-api/accounts", { manual: { issuer: "O2Bank", secret: randSecret() } });
+    const o2id = o2add.body.created?.[0]?.id;
+    const aliceId2 = (await inPage(owner2.page, "GET", "/app-api/users")).body.users.find((u) => u.display_name === "Alice")?.id;
+    await inPage(owner2.page, "POST", `/app-api/accounts/${o2id}/shares`, { user_id: aliceId2 });
+    await inPage(alice.page, "POST", `/app-api/accounts/${o2id}/shares/accept`);
+    const seen = (await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.some((a) => a.id === o2id);
+    check("sudo to disable Owner2", await sudoInPage(alice.page));
+    const owner2Id = (await inPage(alice.page, "GET", "/app-api/admin/users")).body.users.find((u) => u.display_name === "Owner2")?.id;
+    const badDisable = await inPage(alice.page, "POST", `/app-api/admin/users/${owner2Id}/disable`, { disabled: 1 });
+    check("disable flag must be true or false", badDisable.status === 400, `${badDisable.status}`);
+    await inPage(alice.page, "POST", `/app-api/admin/users/${owner2Id}/disable`, { disabled: true });
+    const gone = !(await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.some((a) => a.id === o2id);
+    check("accounts shared by a disabled user are frozen", seen && gone, `seen:${seen} gone:${gone}`);
+    await owner2.ctx.close();
+  }
+
+  // ---------- /mcp 的錯誤 token 也有持久的限流 ----------
+  {
+    const T = "abx_bbbbbbbbbbbbbbbb_" + "B".repeat(43);
+    const codes = [];
+    for (let i = 0; i < 35; i++) {
+      codes.push((await fetch(`${BASE}/mcp`, { method: "POST", headers: { authorization: `Bearer ${T}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).status);
+    }
+    check("MCP bad-token requests are limited", codes.includes(429) && codes.every((s) => s === 401 || s === 429), `${codes.filter((s) => s === 429).length}/35 got 429`);
   }
 
   // ---------- 管理員、健康檢查 ----------

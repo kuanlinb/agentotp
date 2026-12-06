@@ -10,7 +10,7 @@ import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 import { vaultMsgs } from "@/i18n/vault";
-import { PageHeader } from "@/App";
+import { PageHeader, useMe } from "@/App";
 import { InstallHint } from "@/components/InstallHint";
 import { AddAccountSheet } from "@/components/AddAccountSheet";
 import { AccountSheet } from "@/components/AccountSheet";
@@ -27,16 +27,21 @@ export interface VaultAccount {
   owner_id: string;
   owner_name: string;
   mine: boolean;
-  shared_with: { id: string; name: string }[];
+  shared_with: { id: string; name: string; pending?: boolean }[];
   code: string;
   next_code: string;
   expires_in: number;
+  /** 伺服器算不出這個帳號的碼（例如金鑰不見） */
+  error?: string;
 }
+
+interface ShareInvitation { account_id: string; issuer: string; label: string; owner_name: string; created_at: number }
 
 export function VaultPage() {
   const t = useT(vaultMsgs);
   const { navigate } = useRouter();
   const [accounts, setAccounts] = useState<VaultAccount[] | null>(null);
+  const [invitations, setInvitations] = useState<ShareInvitation[]>([]);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -50,7 +55,8 @@ export function VaultPage() {
   const load = useCallback(async () => {
     loading.current = true;
     try {
-      const v = await api<{ server_time: number; accounts: VaultAccount[] }>("GET", "/app-api/vault");
+      const v = await api<{ server_time: number; accounts: VaultAccount[]; share_invitations?: ShareInvitation[] }>("GET", "/app-api/vault");
+      setInvitations(v.share_invitations ?? []);
       offset.current = v.server_time - Date.now();
       fetchedAt.current = v.server_time;
       // Service2 排在 Service10 前面
@@ -95,6 +101,7 @@ export function VaultPage() {
       />
       <div className="mb-4 space-y-3">
         <InstallHint dismissible />
+        {invitations.map((inv) => <ShareInvitationCard key={inv.account_id} inv={inv} onDone={load} />)}
       </div>
       {accounts && accounts.length > 3 && (
         <div className="relative mb-4">
@@ -122,6 +129,37 @@ export function VaultPage() {
       <AddAccountSheet open={adding} onOpenChange={setAdding} onAdded={load} />
       <AccountSheet account={selected} onClose={() => setSelectedId(null)} onChanged={load} />
     </>
+  );
+}
+
+/** 別人想分享帳號給我：接受後才會出現在保險箱 */
+function ShareInvitationCard({ inv, onDone }: { inv: ShareInvitation; onDone: () => void }) {
+  const t = useT(vaultMsgs);
+  const { me } = useMe();
+  const [busy, setBusy] = useState(false);
+  const act = async (accept: boolean) => {
+    setBusy(true);
+    try {
+      if (accept) await api("POST", `/app-api/accounts/${inv.account_id}/shares/accept`);
+      else await api("DELETE", `/app-api/accounts/${inv.account_id}/shares/${me!.id}`);
+      toast.success(accept ? t.inviteAccepted(inv.issuer) : t.inviteDeclined);
+      onDone();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const name = `${inv.issuer}${inv.label ? ` (${inv.label})` : ""}`;
+  return (
+    <div className="rounded-2xl border bg-card px-4 py-3" role="region" aria-label={t.inviteAria(inv.owner_name, name)}>
+      <p className="text-sm"><span className="font-semibold">{inv.owner_name}</span>{t.inviteText(name)}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{t.inviteHint}</p>
+      <div className="mt-3 flex gap-2">
+        <Button size="sm" disabled={busy} onClick={() => act(true)}>{t.inviteAccept}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => act(false)}>{t.inviteDecline}</Button>
+      </div>
+    </div>
   );
 }
 
@@ -153,6 +191,7 @@ function CodeCard({ a, now, fetchedAt, onMore }: { a: VaultAccount; now: number;
   const urgent = remaining <= 5;
 
   const copy = async () => {
+    if (a.error) { toast.error(t.unreadable); return; }
     const value = urgent && passed <= 0 ? a.next_code : code;
     try {
       await navigator.clipboard.writeText(value);
@@ -173,7 +212,8 @@ function CodeCard({ a, now, fetchedAt, onMore }: { a: VaultAccount; now: number;
             {a.require_approval && <Lock className="size-3.5 shrink-0 text-warning" aria-label={t.aiNeedsApproval} />}
             {!a.mine && <Badge variant="secondary" className="h-5 shrink-0 gap-1 px-1.5 text-[10px]"><Users className="size-3" />{a.owner_name}</Badge>}
           </div>
-          {a.label && <div className="truncate text-xs text-muted-foreground">{a.label}</div>}
+          {a.error ? <div className="truncate text-xs text-destructive">{t.unreadable}</div>
+            : a.label && <div className="truncate text-xs text-muted-foreground">{a.label}</div>}
         </div>
         <Ring remaining={remaining} period={a.period} urgent={urgent} />
         <Button variant="ghost" size="icon" className="-mr-2 size-9 shrink-0 rounded-full text-muted-foreground" onClick={onMore} aria-label={t.more}>

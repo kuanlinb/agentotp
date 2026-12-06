@@ -44,7 +44,12 @@ const memCounts = new Map<string, { win: number; count: number }>();
 function memOver(key: string, win: number, limit: number): boolean {
   const cur = memCounts.get(key);
   if (!cur || cur.win !== win) {
-    if (memCounts.size > 5000) memCounts.clear();
+    if (memCounts.size >= 5000) {
+      // 只清掉過期視窗的計數；整張清空會讓攻擊者用大量位址把別人的計數歸零
+      for (const [k, v] of memCounts) if (v.win !== win) memCounts.delete(k);
+      // 這一分鐘內真的有 5000 個不同來源：新的不記在記憶體（需要的地方另有 D1 計數）
+      if (memCounts.size >= 5000) return false;
+    }
     memCounts.set(key, { win, count: 1 });
     return false;
   }
@@ -53,8 +58,15 @@ function memOver(key: string, win: number, limit: number): boolean {
 }
 
 /** IPv6 以 /64 為單位（一個使用者通常拿到整個 /64，可以任意換位址） */
-export function ipKey(ip: string): string {
-  return ip.includes(":") ? ip.split(":").slice(0, 4).join(":") + "::/64" : ip;
+export function ipKey(ip: string, prefixGroups = 4): string {
+  if (!ip.includes(":")) return ip;
+  const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (v4) return v4[1];
+  // 先把 "::" 展開成完整的 8 段，同一段位址不管怎麼縮寫都得到同一個 key
+  const [head, tail = ""] = ip.toLowerCase().split("%")[0].split("::");
+  const h = head ? head.split(":") : [], t = ip.includes("::") && tail ? tail.split(":") : [];
+  const groups = [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t].map((g) => g.replace(/^0+(?=.)/, ""));
+  return groups.slice(0, prefixGroups).join(":") + `::/${prefixGroups * 16}`;
 }
 
 /**
@@ -97,7 +109,7 @@ export interface VisibleAccount extends AccountRow {
   shared_with_me: number;
 }
 
-/** 使用者看得到的帳號：自己的 + 別人分享給我的 */
+/** 使用者看得到的帳號：自己的 + 別人分享給我、我已接受的（擁有者被停用時，他分享出去的帳號一起凍結） */
 export async function visibleAccounts(env: Env, userId: string): Promise<VisibleAccount[]> {
   const { results } = await env.DB.prepare(
     `SELECT a.*, u.display_name AS owner_name, 0 AS shared_with_me
@@ -105,7 +117,7 @@ export async function visibleAccounts(env: Env, userId: string): Promise<Visible
      UNION ALL
      SELECT a.*, u.display_name AS owner_name, 1 AS shared_with_me
        FROM shares s JOIN accounts a ON a.id = s.account_id JOIN users u ON u.id = a.owner_id
-      WHERE s.grantee_id = ?1
+      WHERE s.grantee_id = ?1 AND s.accepted_at IS NOT NULL AND u.disabled_at IS NULL
      ORDER BY issuer COLLATE NOCASE, label COLLATE NOCASE`,
   ).bind(userId).all<VisibleAccount>();
   return results;
@@ -180,7 +192,7 @@ export const SHARED_ACCESS_EVENTS = `('code.issue', 'code.view', 'code.copy', 'a
 export const AUDIT_VISIBLE_SQL = `(
   l.actor_user_id = ?1 OR l.owner_user_id = ?1
   OR (l.event IN ${SHARED_ACCESS_EVENTS} AND EXISTS (
-    SELECT 1 FROM shares s WHERE s.account_id = l.account_id AND s.grantee_id = ?1 AND l.ts >= s.created_at))
+    SELECT 1 FROM shares s WHERE s.account_id = l.account_id AND s.grantee_id = ?1 AND s.accepted_at IS NOT NULL AND l.ts >= s.accepted_at))
 )`;
 
 // ---------- 驗證碼 ----------
@@ -258,21 +270,24 @@ export async function issueCodeForConnection(
   let grantId: string | null = null;
   let justApproved = false;
   if (account.require_approval || conn.always_ask) {
+    // 誰來核准：帳號開了審核就是帳號擁有者；只是連線開了「一律要審核」就是連線主人自己
+    // （被分享者替自己的 AI 把關，不應該去吵帳號擁有者）。核准、授權都要是這個人給的才算
+    const approver = account.require_approval ? account.owner_id : conn.user_id;
     // 先用掉已核准的那一次（核准時若同時給了限時授權，這筆也要消耗掉，不然取消授權後還能多拿一次）
     const consumed = await env.DB.prepare(
       `UPDATE approvals SET status = 'consumed' WHERE id = (
-         SELECT id FROM approvals WHERE connection_id = ? AND account_id = ? AND status = 'approved' AND expires_at > ?
+         SELECT id FROM approvals WHERE connection_id = ? AND account_id = ? AND owner_id = ? AND status = 'approved' AND expires_at > ?
          ORDER BY created_at LIMIT 1) AND status = 'approved' RETURNING id`,
-    ).bind(conn.id, account.id, now()).first<{ id: string }>();
+    ).bind(conn.id, account.id, approver, now()).first<{ id: string }>();
     const grant = consumed ? null : await env.DB.prepare(
-      `SELECT id FROM approval_grants WHERE connection_id = ? AND account_id = ? AND expires_at > ? AND revoked_at IS NULL LIMIT 1`,
-    ).bind(conn.id, account.id, now()).first<{ id: string }>();
+      `SELECT id FROM approval_grants WHERE connection_id = ? AND account_id = ? AND owner_id = ? AND expires_at > ? AND revoked_at IS NULL LIMIT 1`,
+    ).bind(conn.id, account.id, approver, now()).first<{ id: string }>();
     if (consumed) {
       justApproved = true;
     } else if (grant) {
       grantId = grant.id;
     } else {
-      const decision = await waitForApproval(env, ctx, conn, account, req, opts);
+      const decision = await waitForApproval(env, ctx, conn, account, approver, req, opts);
       if (decision.status !== "approved") {
         // 等待中只在第一次送出要求時記（approval.request）；被拒絕才記一筆 code.issue
         if (decision.status === "denied" || decision.status === "quota") {
@@ -317,12 +332,12 @@ const APPROVAL_TTL = 300;
 const DEFAULT_WAIT_S = 20;
 
 async function waitForApproval(
-  env: Env, ctx: ExecutionContext, conn: Connection, account: VisibleAccount, req: ReqMeta, opts: IssueOptions,
+  env: Env, ctx: ExecutionContext, conn: Connection, account: VisibleAccount, approver: string, req: ReqMeta, opts: IssueOptions,
 ): Promise<{ status: "approved" | "pending" | "denied" | "quota"; id: string }> {
   const t = now();
   let pending = await env.DB.prepare(
-    `SELECT id FROM approvals WHERE connection_id = ? AND account_id = ? AND status = 'pending' AND expires_at > ? LIMIT 1`,
-  ).bind(conn.id, account.id, t).first<{ id: string }>();
+    `SELECT id FROM approvals WHERE connection_id = ? AND account_id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ? LIMIT 1`,
+  ).bind(conn.id, account.id, approver, t).first<{ id: string }>();
 
   if (!pending) {
     // 最近被拒絕的（5 分鐘內）直接回拒絕，不要一直推播
@@ -338,13 +353,13 @@ async function waitForApproval(
     await env.DB.prepare(
       `INSERT INTO approvals (id, account_id, owner_id, connection_id, status, created_at, expires_at, ip, ua, reason)
        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
-    ).bind(id, account.id, account.owner_id, conn.id, t, t + APPROVAL_TTL, req.ip, req.ua, cleanReason(opts.reason)).run();
+    ).bind(id, account.id, approver, conn.id, t, t + APPROVAL_TTL, req.ip, req.ua, cleanReason(opts.reason)).run();
     pending = { id };
     await audit(env, {
       actor_user_id: conn.user_id, owner_user_id: account.owner_id, actor_type: "connection", connection_id: conn.id,
       account_id: account.id, event: "approval.request", outcome: "pending", ...req, detail: { approval_id: id },
     });
-    ctx.waitUntil(notifyUser(env, account.owner_id, (tx) => ({
+    ctx.waitUntil(notifyUser(env, approver, (tx) => ({
       ...tx.approval(requester?.display_name ?? tx.someone, conn.name, accountName(account)),
       url: `/approve/${id}`,
       tag: `approval-${id}`,

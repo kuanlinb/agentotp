@@ -49,6 +49,9 @@ web.get("/authorize", async (c) => {
   const sealed = await sealConsent(c.env, id, { authRequest, consent });
   if (sealed.length > 3800) return c.text("Authorization request too large", 400);
   c.header("set-cookie", `${consentCookie(id)}=${sealed}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${consentTtl}`);
+  // 舊的同意 cookie 清掉，只留最新這一個：一直開 /authorize 不會讓 cookie 越積越多、撐爆請求標頭
+  const old = [...(c.req.header("cookie") || "").matchAll(/(?:^|;\s*)(__Host-abx_oauth_[a-z2-7]+)=/g)].map((m) => m[1]);
+  for (const name of old) c.header("set-cookie", `${name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`, { append: true });
   return c.redirect(`/connect/${id}`, 302);
 });
 
@@ -98,6 +101,12 @@ function makeProvider(env: Env) {
   });
 }
 
+/** 動態註冊的全站每日上限：預設 100（免費方案 KV 每天只能寫 1000 次），0 = 關閉 */
+function dcrDailyLimit(env: Env): number {
+  const n = Number(env.DCR_DAILY_LIMIT ?? 100);
+  return Number.isInteger(n) && n >= 0 ? n : 100;
+}
+
 // 設定跟著 ORIGIN 走，所以依 ORIGIN 快取
 const providers = new Map<string, OAuthProvider<Env>>();
 const getProvider = (env: Env) => {
@@ -144,7 +153,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   // 健康檢查：給監控用，不寫 D1。schema 落後代表程式比資料庫新，要先跑 migration
   if (path === "/healthz") {
     await rateLimit(env, env.IP_RL, `health:${ipKey(clientIp(req))}`, 30);
-    const schema = await env.DB.prepare(`SELECT cred_id FROM sessions LIMIT 1`).first().then(() => "ok", () => "behind");
+    // 讀最新 migration 加的欄位：忘了套用 migration 就會回報 behind
+    const schema = await env.DB.prepare(`SELECT (SELECT cred_id FROM sessions LIMIT 1) AS a, (SELECT accepted_at FROM shares LIMIT 1) AS b`)
+      .first().then(() => "ok", () => "behind");
     return jsonRes({ ok: schema === "ok", version: APP_VERSION, schema }, schema === "ok" ? 200 : 503);
   }
 
@@ -178,8 +189,18 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     await rateLimit(env, env.IP_RL, `oauth:${ipKey(clientIp(req))}`, 30);
     if (path === "/oauth/register" && req.method === "POST") {
       // 每個 IP 每天 5 個、全站每天 100 個新連接器（KV 寫入額度有限）；先擋 IP，避免單一來源吃光全站額度
-      if (!(await dailyCounter(env, `dcr:${ipKey(clientIp(req))}`, 5)) || !(await dailyCounter(env, "dcr", 100))) {
-        return jsonRes({ error: "temporarily_unavailable", error_description: "Daily limit for new connector registrations reached; try again tomorrow" }, 429);
+      // IPv6 以 /48 計（一般用戶拿得到整段 /48，用 /64 計等於每人有上萬個額度）
+      // 全站每日上限可以用 DCR_DAILY_LIMIT 調整；設成 0 就關掉動態註冊，只接受網址型 client_id（CIMD）和 abx_ token
+      const globalLimit = dcrDailyLimit(env);
+      if (globalLimit === 0) {
+        return jsonRes({ error: "access_denied", error_description: "Dynamic client registration is turned off on this server. Use a client that supports a URL as client_id (CIMD), or an abx_ token from AgentOTP > AI connections." }, 403);
+      }
+      if (!(await dailyCounter(env, `dcr:${ipKey(clientIp(req), 3)}`, 5)) || !(await dailyCounter(env, "dcr", globalLimit))) {
+        return jsonRes({
+          error: "temporarily_unavailable",
+          error_description: "Daily limit for new connector registrations reached; try again tomorrow. Clients that use a URL as client_id (CIMD) " +
+            "do not need to register, and any client can use an abx_ token from AgentOTP > AI connections instead.",
+        }, 429);
       }
     }
   }
@@ -187,6 +208,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const res = await getProvider(env).fetch(req, env, ctx);
   // MCP 的 401：不管是 abx_ token 或 OAuth token，都講清楚是被撤銷或失效、不要重試
   if (res.status === 401 && (path === "/mcp" || path.startsWith("/mcp/")) && req.headers.get("authorization")) {
+    // 和 /api/v1 一樣：錯的 token 記在 D1，不只記在單一 isolate 的記憶體
+    await rateLimit(env, env.IP_RL, `badtoken:${ipKey(clientIp(req))}`, 30, true);
     const h = new Headers(res.headers);
     h.set("content-type", "application/json; charset=utf-8");
     return new Response(JSON.stringify({ error: "invalid_token", error_description: REVOKED_MSG }), { status: 401, headers: h });

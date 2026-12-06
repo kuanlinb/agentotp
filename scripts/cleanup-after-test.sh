@@ -5,6 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T0="${1:?需要測試開始的時間（unix 秒數）}"
+# 只接受最近 7 天內的 unix 秒數：打錯成很小的數字會刪掉所有使用者
+now=$(date +%s)
+if ! [[ "$T0" =~ ^[0-9]{10}$ ]] || (( T0 < now - 7*86400 || T0 > now )); then
+  echo "T0 要是最近 7 天內的 unix 秒數（例如 $now）" >&2; exit 1
+fi
 # 有 wrangler.prod.jsonc 時用合併後的設定（帶正式環境的資料庫 id）
 CFG=$(node scripts/lib/config.mjs args)
 npx wrangler d1 execute DB --remote $CFG --json --command "SELECT display_name, datetime(created_at,'unixepoch') created FROM users WHERE created_at >= $T0" 2>/dev/null | grep -E '"(display_name|created)"'

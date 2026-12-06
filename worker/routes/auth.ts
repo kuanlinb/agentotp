@@ -160,13 +160,14 @@ auth.post("/register/verify", async (c) => {
     outcome: "ok", ...reqMeta(c.req.raw),
   });
   if (inv.kind === "recovery") {
+    // 先通知舊裝置（刪掉推播之後就沒有裝置收得到）：被別人用復原連結接管時，本人至少會知道
+    await notifyUser(c.env, userId, (tx) => ({ ...tx.recoveryPasskey(), url: "/settings" })).catch((e: Error) => console.error("recovery notify failed", e.message));
     // 復原：舊裝置一律失效（登出、移除其他 Passkey、取消推播），遺失的手機不能再登入也不再收到通知
     await c.env.DB.batch([
       c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`).bind(t, userId),
       c.env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ? AND cred_id != ?`).bind(userId, cred.id),
       c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ?`).bind(userId),
     ]);
-    c.executionCtx.waitUntil(notifyUser(c.env, userId, (tx) => ({ ...tx.recoveryPasskey(), url: "/settings" })));
   }
   await createSession(c, userId, cred.id);
   return c.json({ ok: true });

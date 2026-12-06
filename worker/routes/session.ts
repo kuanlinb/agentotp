@@ -65,10 +65,15 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
+/** 5 分鐘內用 Passkey 重新驗證過 */
+export function hasSudo(c: Context<AppEnv>): boolean {
+  const at = c.get("reauthAt");
+  return !!at && now() - at <= SUDO_WINDOW;
+}
+
 /** 敏感動作：5 分鐘內要用 Passkey 重新驗證過 */
 export function requireSudo(c: Context<AppEnv>) {
-  const at = c.get("reauthAt");
-  if (!at || now() - at > SUDO_WINDOW) throw new HttpError(403, "Re-authentication required", "reauth_required");
+  if (!hasSudo(c)) throw new HttpError(403, "Re-authentication required", "reauth_required");
 }
 
 /** CSRF：非 GET 請求必須來自自己的網站，且是 JSON */

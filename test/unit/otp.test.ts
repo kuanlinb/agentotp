@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { base32Decode, base32Encode, parseAnyUri, parseMigration, parseOtpauth, totp } from "../../shared/otp";
+import { base32Decode, base32Encode, hmacKey, parseAnyUri, parseMigration, parseOtpauth, totp, validateParams } from "../../shared/otp";
 
 const ascii = (s: string) => new TextEncoder().encode(s) as Uint8Array<ArrayBuffer>;
 
@@ -121,5 +121,16 @@ describe("Google Authenticator migration", () => {
   });
   it("parseAnyUri dispatches", () => {
     expect(parseAnyUri("otpauth://totp/A:b?secret=JBSWY3DPEHPK3PXP").accounts).toHaveLength(1);
+  });
+});
+
+describe("algorithm names", () => {
+  const base = { issuer: "X", label: "", secret: "JBSWY3DPEHPK3PXP", digits: 6, period: 30 };
+  it("rejects names inherited from Object.prototype", async () => {
+    for (const algorithm of ["constructor", "toString", "__proto__", "hasOwnProperty", "sha1"]) {
+      expect(() => validateParams({ ...base, algorithm } as any)).toThrow(/Unsupported algorithm/);
+      await expect(hmacKey(SEEDS.SHA1, algorithm as any)).rejects.toThrow(/Unsupported algorithm/);
+    }
+    expect(validateParams({ ...base, algorithm: "SHA256" }).algorithm).toBe("SHA256");
   });
 });

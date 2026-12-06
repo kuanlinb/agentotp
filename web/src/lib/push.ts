@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { api, apiNoReauth, ApiError } from "./api";
 import { tr } from "@/i18n";
 import { pushMsgs } from "@/i18n/push";
 
@@ -41,7 +41,13 @@ export async function refreshPushSubscription(): Promise<void> {
   if (Date.now() - stamp < 86400_000) return;
   const sub = await currentSubscription();
   if (!sub) return;
-  await api("POST", "/app-api/push/subscribe", { subscription: sub.toJSON() });
+  try {
+    // 這台被擠掉、又已經有 5 台時要重新驗證：背景更新不跳 Face ID，等使用者到設定頁自己開
+    await apiNoReauth("POST", "/app-api/push/subscribe", { subscription: sub.toJSON() });
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "reauth_required") return;
+    throw e;
+  }
   try { localStorage.setItem("push-refreshed", String(Date.now())); } catch { /* ignore */ }
 }
 

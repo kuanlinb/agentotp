@@ -58,8 +58,12 @@ export function base32Encode(bytes: Uint8Array): string {
   return out;
 }
 
+/** 只認自己的三個鍵：一般物件查表時，"constructor"、"toString" 之類的名稱也會查到東西 */
+export const isAlgorithm = (a: unknown): a is Algorithm => typeof a === "string" && Object.prototype.hasOwnProperty.call(HASHES, a);
+
 /** 先匯入一次 HMAC 金鑰，同一個帳號算目前和下一組碼時共用（省 CPU） */
-export function hmacKey(secret: Uint8Array<ArrayBuffer>, algorithm: Algorithm): Promise<CryptoKey> {
+export async function hmacKey(secret: Uint8Array<ArrayBuffer>, algorithm: Algorithm): Promise<CryptoKey> {
+  if (!isAlgorithm(algorithm)) throw new OtpError("bad_algorithm", `Unsupported algorithm ${algorithm}`);
   return crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: HASHES[algorithm] }, false, ["sign"]);
 }
 
@@ -80,7 +84,7 @@ export async function totp(
 
 export function validateParams(p: OtpParams): OtpParams {
   base32Decode(p.secret);
-  if (!HASHES[p.algorithm]) throw new OtpError("bad_algorithm", `Unsupported algorithm ${p.algorithm}`);
+  if (!isAlgorithm(p.algorithm)) throw new OtpError("bad_algorithm", `Unsupported algorithm ${p.algorithm}`);
   if (![6, 7, 8].includes(p.digits)) throw new OtpError("bad_digits", "Digits must be 6, 7 or 8");
   if (!Number.isInteger(p.period) || p.period < 10 || p.period > 300) throw new OtpError("bad_period", "Period must be a whole number of seconds from 10 to 300");
   if (!p.issuer.trim() && !p.label.trim()) throw new OtpError("missing_name", "A service name or account name is required");

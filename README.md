@@ -19,7 +19,7 @@ It is a self-hosted TOTP vault on the Cloudflare Workers free plan, with a passk
 - Passkey sign-in only (Face ID, Touch ID, Windows Hello, a password manager). No passwords. Invite-only.
 - Codes with a countdown ring, tap to copy, search, English and Traditional Chinese.
 - Add accounts by camera QR scan, screenshot upload, pasted `otpauth://` links, manual entry, or a Google Authenticator export QR.
-- Each user has their own vault. Share a single account with another user; they see codes, never the secret.
+- Each user has their own vault. Share a single account with another user; once they accept, they see codes, never the secret.
 - Export any time: encrypted backup file, Google Authenticator QR codes, or plain `otpauth://` links. An offline
   decrypt script needs nothing but Node.js. See [docs/backup.md](docs/backup.md).
 
@@ -76,7 +76,8 @@ Based on public documentation as of November 2026. Corrections are welcome in an
   CPU-limit error.
 - **Daily free-plan quotas** (100,000 requests, D1 and KV write limits) can be used up by a flood of requests. That
   stops the service until UTC midnight; it does not leak data. See [THREAT_MODEL.md](THREAT_MODEL.md).
-- **OAuth client registration** (Dynamic Client Registration) is limited to 5 new clients per IP per day and 100 per instance.
+- **OAuth client registration** (Dynamic Client Registration) is limited to 5 new clients per IP (per /48 for IPv6) per
+  day and 100 per instance. Change the instance limit with `DCR_DAILY_LIMIT`, or set it to `0` to turn registration off.
 - **MCP versions:** `2026-07-28` (no `initialize`; the version travels in each request's `_meta`) plus the legacy
   `2025-11-25`, `2025-06-18` and `2025-03-26` handshake.
 - **Agent limits:** 20 codes per minute and 500 per day per connection; 30 approval requests per day per connection.

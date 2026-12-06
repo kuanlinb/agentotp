@@ -8,6 +8,9 @@ export class ApiError extends Error {
   }
 }
 
+/** 不會自動跳重新驗證的版本（背景工作用） */
+export const apiNoReauth = <T = any>(method: string, path: string, body?: unknown) => raw<T>(method, path, body);
+
 async function raw<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,

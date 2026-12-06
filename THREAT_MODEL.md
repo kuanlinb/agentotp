@@ -37,7 +37,7 @@ copy means losing all of them to the attacker.
 |---|---|
 | Database copy leaks (backup, D1 export) | Secrets are encrypted with keys derived from a root secret that is not in the database. |
 | Password guessing and phishing | No passwords. Passkeys only, bound to the instance's domain, with user verification required. |
-| Stolen session cookie | Short idle timeout, `__Host-` cookie, and fresh passkey verification for exports, tokens, sharing, approvals and admin actions. |
+| Stolen session cookie | Short idle timeout, `__Host-` cookie, and fresh passkey verification for exports, tokens, sharing, approvals and admin actions. Anything that weakens a protection or could mislead the owner also needs it: turning off approval, access notifications or a connection's "always ask", widening a connection (including switching it to all accounts), renaming an account, connection or passkey, removing a push device from the list, adding a sixth push device, and signing out other devices. Such a session can still read the current codes in the app. |
 | Lost or stolen signed-in device | Removing the device's passkey signs out every session that signed in with it. "Sign out other devices" ends all other sessions. |
 | CSRF | Every non-GET request to `/auth` and `/app-api` must carry an `Origin` equal to the instance URL and a JSON body. |
 | XSS | React escaping and a strict CSP (same-origin scripts only, `frame-ancestors 'none'`). Agent-supplied `reason` text is shown as plain, labelled untrusted text. |
@@ -45,7 +45,8 @@ copy means losing all of them to the attacker.
 | Prompt-injected agent asks for other codes | Same as above: connection scope, approval for important accounts, the activity log and per-access notifications. |
 | Malicious OAuth client (consent phishing) | The consent page shows the client name and redirect host, warns about hosts it doesn't recognise, and needs a passkey to allow. |
 | Token brute force | 256-bit tokens; per-IP limits on failed attempts. |
-| Abuse of sharing | A user an account is shared with can view codes, leave the share, and add the account to their own AI connections. They cannot export, delete, re-share or change it. If the owner turns on "require approval" for the account, every code their AI asks for needs the owner's approval. Unsharing removes the account from their connections and revokes any "don't ask again" grants for it. |
+| Abuse of sharing | A share takes effect only after the other user accepts it; until then the account is not in their vault and nothing about them is logged for the owner. Each user can send 30 share invitations a day. A user an account is shared with can view codes, leave the share, and add the account to their own AI connections. They cannot export, delete, re-share or change it. If the owner turns on "require approval" for the account, every code their AI asks for needs the owner's approval; if only the grantee's connection has "always ask", the grantee approves it. Unsharing removes the account from their connections and revokes any "don't ask again" grants for it. Each side sees who did what in the activity log, but not the other user's IP address, location or browser. Accounts shared by a disabled user stop working for everyone they were shared with. |
+| Account taken over with a recovery link | Creating a recovery link notifies the user and is in their activity log; using it notifies their old devices before they are signed out. Disabling a user or changing their role is in their activity log too. |
 | Instance claimed by a stranger before the owner | `/setup` only succeeds with an HMAC proof from the root secret, and each nonce works once. It stays open until the first admin finishes registering a passkey, and opens again only if every admin is disabled; both cases still need the proof. |
 | Admin loses every passkey | Break-glass `/recover` with the root secret. It is audited and sends a push to every admin. Set `BREAK_GLASS=0` to turn it off and use `scripts/bootstrap.mjs recover` (needs Cloudflare access) instead. |
 | Push notification opens an attacker URL | The service worker only opens same-origin URLs from a notification. |
@@ -66,7 +67,10 @@ copy means losing all of them to the attacker.
   - OAuth consent state lives in an encrypted cookie, so `/authorize` does not write to D1.
   - If the audit log cannot be written, people can still see their codes (the failure is logged), so a quota
     exhaustion does not lock you out of your own accounts in the app.
-  - IPv6 clients are limited per /64. New OAuth clients are limited to 5 per IP per day and 100 per instance.
+  - IPv6 clients are limited per /64 (per /48 for new OAuth clients). New OAuth clients are limited to 5 per IP per day
+    and 100 per instance; a few dozen addresses can use up the instance limit for the day. Clients that use a URL as
+    their client id and `abx_` tokens are not affected. Set `DCR_DAILY_LIMIT` to change the limit, or to `0` to turn
+    dynamic registration off.
 - **Side channels in the Workers runtime** and bugs in dependencies (`@simplewebauthn/server`,
   `@cloudflare/workers-oauth-provider`, Hono). Dependabot and CodeQL run on the repository.
 

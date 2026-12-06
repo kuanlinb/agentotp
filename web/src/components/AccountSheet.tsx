@@ -140,7 +140,7 @@ function Body({ a, onClose, onChanged }: { a: VaultAccount; onClose: () => void;
                 <ul className="mt-3 space-y-2">
                   {a.shared_with.map((u) => (
                     <li key={u.id} className="flex items-center justify-between rounded-xl border px-3 py-2">
-                      <span>{u.name}</span>
+                      <span>{u.name}{u.pending && <span className="ml-2 text-xs text-muted-foreground">{t.sharePending}</span>}</span>
                       <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => run(`un-${u.id}`, () => api("DELETE", `/app-api/accounts/${a.id}/shares/${u.id}`), t.unshared(u.name))}>
                         <UserMinus /> {t.unshare}
                       </Button>

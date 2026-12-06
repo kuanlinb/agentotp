@@ -61,6 +61,7 @@ and reload; nothing is stored until setup succeeds.
 | `RP_NAME` | var | no | Name in passkey prompts. Default `AgentOTP`. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | secret | no | Web Push keys. Generated at setup and stored encrypted if not set. |
 | `BREAK_GLASS` | var | no | `0` turns off the `/recover` page. |
+| `DCR_DAILY_LIMIT` | var | no | New OAuth clients per day for the whole instance (default `100`). `0` turns dynamic registration off; clients that use a URL as their client id and `abx_` tokens still work. |
 | `AGENTOTP_SECRET_PREVIOUS` | secret | no | Only while rotating the root secret ([docs/backup.md](backup.md)). |
 | `ENC_KEYS`, `ENC_KEY_CURRENT` | secret | no | Keys of deployments made before the root secret existed. Leave them until a rekey is done. |
 | `TEST_MODE` | var | never in production | Opens `/test/*` endpoints for the local e2e test. |
