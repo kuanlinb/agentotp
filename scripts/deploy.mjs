@@ -1,0 +1,47 @@
+// Build and deploy. Used by `npm run deploy` (and so by the Deploy to Cloudflare button).
+//
+// Without wrangler.prod.jsonc: deploys the public wrangler.jsonc. `wrangler deploy` creates the
+// D1 database and KV namespace on the first run; migrations are applied before the deploy when the
+// database already exists, and again right after it (the first deploy is what creates the database).
+//
+// With wrangler.prod.jsonc (an owner's existing instance): merges it over wrangler.jsonc, prints the
+// pending migrations and deploys code only. Pass --migrate to apply migrations first; take a D1 Time
+// Travel bookmark before you do.
+//
+// Usage: node scripts/deploy.mjs [--migrate] [--dry-run]
+import { spawnSync } from "node:child_process";
+import { relative } from "node:path";
+import { hasOverlay, loadConfig, ROOT } from "./lib/config.mjs";
+
+const win = process.platform === "win32";
+const npx = win ? "npx.cmd" : "npx";
+const args = process.argv.slice(2);
+const dryRun = args.includes("--dry-run");
+const run = (cmd, a, { env = {}, mayFail = false } = {}) => {
+  console.log(`> ${cmd} ${a.join(" ")}`);
+  const r = spawnSync(cmd, a, { stdio: "inherit", shell: win, cwd: ROOT, env: { ...process.env, ...env } });
+  if (r.status !== 0 && !mayFail) process.exit(r.status ?? 1);
+  return r.status === 0;
+};
+
+const overlay = hasOverlay();
+const { config, path } = loadConfig();
+const cfg = relative(ROOT, path);
+const d1 = (cmd, opts) => run(npx, ["wrangler", "d1", "migrations", cmd, "DB", "--remote", "--config", cfg], opts);
+console.log(`Worker "${config.name}" from ${cfg}${overlay ? " (wrangler.prod.jsonc merged)" : ""}`);
+
+if (dryRun) {
+  // nothing remote
+} else if (overlay) {
+  if (args.includes("--migrate")) d1("apply");
+  else d1("list");
+} else {
+  d1("apply", { mayFail: true });
+}
+
+// The Vite plugin reads this variable instead of wrangler.jsonc and writes dist/<name>/wrangler.json,
+// which `wrangler deploy` then picks up through .wrangler/deploy/config.json
+run(npx, ["vite", "build"], { env: { CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path } });
+run(npx, ["wrangler", "deploy", ...(dryRun ? ["--dry-run"] : [])]);
+
+if (!dryRun && !overlay) d1("apply");

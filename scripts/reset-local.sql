@@ -1,0 +1,1 @@
+DELETE FROM audit_log; DELETE FROM approvals; DELETE FROM connection_accounts; DELETE FROM connections; DELETE FROM shares; DELETE FROM accounts; DELETE FROM push_subs; DELETE FROM sessions; DELETE FROM challenges; DELETE FROM invites; DELETE FROM passkeys; DELETE FROM counters; DELETE FROM users; DELETE FROM instance;

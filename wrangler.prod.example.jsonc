@@ -1,0 +1,14 @@
+{
+  // Copy to wrangler.prod.jsonc (gitignored) and fill in your own values.
+  // scripts/deploy.mjs merges this over wrangler.jsonc: objects merge, binding arrays merge by
+  // `binding` / `name`, everything else is replaced. Deploy with `node scripts/deploy.mjs`.
+  "name": "agentotp",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "agentotp", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
+  "vars": {
+    "ORIGIN": "https://agentotp.example.workers.dev",
+    "RP_ID": "agentotp.example.workers.dev"
+  }
+}

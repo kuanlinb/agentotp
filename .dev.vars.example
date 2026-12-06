@@ -1,0 +1,6 @@
+# Worker secrets. The Deploy to Cloudflare button asks for every key listed here.
+# For local development run `npm run dev:setup` instead: it writes .dev.vars with a throwaway secret.
+#
+# Root secret: at least 32 random bytes, base64 or hex. Generate with `openssl rand -base64 32`.
+# Keep a copy in your password manager; losing it means losing every TOTP secret in the vault.
+AGENTOTP_SECRET=
