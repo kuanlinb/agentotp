@@ -241,15 +241,22 @@ app.post("/accounts/:id/export", async (c) => {
 app.post("/export", async (c) => {
   requireSudo(c);
   const user = c.get("user");
-  if (!(await dailyCounter(c.env, `export:${user.id}`, 10))) throw new HttpError(429, "Daily export limit reached", "export_limit");
   const { results } = await c.env.DB.prepare(`SELECT * FROM accounts WHERE owner_id = ? ORDER BY issuer, label`).bind(user.id).all<AccountRow>();
   const accounts: OtpParams[] = [];
+  const failed: { issuer: string; label: string }[] = [];
+  // 金鑰出問題時最需要備份：解不開的那幾筆跳過並回報，其他照常匯出
   for (const a of results) {
-    accounts.push({ issuer: a.issuer, label: a.label, secret: await decryptSecret(c.env, a), algorithm: a.algorithm, digits: a.digits, period: a.period });
+    try {
+      accounts.push({ issuer: a.issuer, label: a.label, secret: await decryptSecret(c.env, a), algorithm: a.algorithm, digits: a.digits, period: a.period });
+    } catch (e) {
+      console.error("export failed", a.id, (e as Error).message);
+      failed.push({ issuer: a.issuer, label: a.label });
+    }
   }
+  if (!(await dailyCounter(c.env, `export:${user.id}`, 10))) throw new HttpError(429, "Daily export limit reached", "export_limit");
   await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "account.export_all", outcome: "ok", ...reqInfo(c), detail: { count: accounts.length } });
   c.executionCtx.waitUntil(notifyUser(c.env, user.id, (tx) => ({ ...tx.allExported(accounts.length), url: "/activity" })));
-  return c.json({ accounts });
+  return c.json({ accounts, failed });
 });
 
 // ---------- 分享 ----------
@@ -266,8 +273,12 @@ app.post("/accounts/:id/shares", async (c) => {
   const { user_id } = await c.req.json<{ user_id: string }>();
   const target = await c.env.DB.prepare(`SELECT id, display_name FROM users WHERE id = ? AND disabled_at IS NULL`).bind(String(user_id)).first<{ id: string; display_name: string }>();
   if (!target || target.id === a.owner_id) throw new HttpError(400, "User not found", "invalid_user");
-  const received = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM shares WHERE grantee_id = ?`).bind(target.id).first<{ n: number }>();
-  if ((received?.n ?? 0) >= 100) throw new HttpError(400, "This user has reached the share limit (100)", "share_limit");
+  // 已接受的最多 100 個；還沒接受的邀請另外最多 20 個，別人塞滿邀請也不會讓你收不到真正的分享
+  const received = await c.env.DB.prepare(
+    `SELECT SUM(accepted_at IS NOT NULL) AS accepted, SUM(accepted_at IS NULL) AS pending FROM shares WHERE grantee_id = ?`,
+  ).bind(target.id).first<{ accepted: number | null; pending: number | null }>();
+  if ((received?.accepted ?? 0) >= 100) throw new HttpError(400, "This user has reached the share limit (100)", "share_limit");
+  if ((received?.pending ?? 0) >= 20) throw new HttpError(400, "This user has too many pending share invitations (20)", "share_pending_limit");
   // 對方接受前不生效（accepted_at 是 NULL）：不會出現在對方的保險箱，也不會留下對方開 App 的紀錄
   const r = await c.env.DB.prepare(`INSERT OR IGNORE INTO shares (account_id, grantee_id, created_at) VALUES (?, ?, ?)`).bind(a.id, target.id, now()).run();
   if (r.meta.changes) {
@@ -284,6 +295,8 @@ app.post("/accounts/:id/shares", async (c) => {
 
 /** 被分享的人接受分享；拒絕就用 DELETE /accounts/:id/shares/:自己的 id */
 app.post("/accounts/:id/shares/accept", async (c) => {
+  // 接受後就看得到這個帳號的碼：偷到登入狀態的人不能替你接受
+  requireSudo(c);
   const user = c.get("user");
   const id = c.req.param("id");
   const r = await c.env.DB.prepare(
@@ -302,6 +315,9 @@ app.delete("/accounts/:id/shares/:uid", async (c) => {
   const a = await c.env.DB.prepare(`SELECT * FROM accounts WHERE id = ?`).bind(id).first<AccountRow>();
   // 擁有者可以取消分享；被分享的人可以自己退出
   if (!a || (a.owner_id !== user.id && uid !== user.id)) throw new HttpError(404, "Share not found", "share_not_found");
+  // 沒有這筆分享就不做事、不寫紀錄（否則知道帳號 id 的人可以一直往擁有者的紀錄塞東西）
+  const existing = await c.env.DB.prepare(`SELECT 1 FROM shares WHERE account_id = ? AND grantee_id = ?`).bind(id, uid).first();
+  if (!existing) throw new HttpError(404, "Share not found", "share_not_found");
   await c.env.DB.batch([
     c.env.DB.prepare(`DELETE FROM shares WHERE account_id = ? AND grantee_id = ?`).bind(id, uid),
     // 對方的連線也一併失去這個帳號
@@ -547,8 +563,9 @@ app.post("/approvals/:id", async (c) => {
   const t = now();
   const res = await c.env.DB.prepare(
     `UPDATE approvals SET status = ?, decided_at = ?, expires_at = CASE WHEN ? = 'approved' THEN ? ELSE expires_at END
-      WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ? RETURNING account_id, connection_id`,
-  ).bind(status, t, status, t + 120, c.req.param("id"), user.id, t).first<{ account_id: string; connection_id: string }>();
+      WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ?
+      RETURNING account_id, connection_id, (SELECT owner_id FROM accounts WHERE id = approvals.account_id) AS account_owner`,
+  ).bind(status, t, status, t + 120, c.req.param("id"), user.id, t).first<{ account_id: string; connection_id: string; account_owner: string | null }>();
   if (!res) throw new HttpError(409, "Approval already handled or expired", "not_pending");
   let grantId: string | null = null;
   if (grantSeconds) {
@@ -558,7 +575,8 @@ app.post("/approvals/:id", async (c) => {
     ).bind(grantId, user.id, res.connection_id, res.account_id, t, t + grantSeconds).run();
   }
   await audit(c.env, {
-    actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", account_id: res.account_id, connection_id: res.connection_id,
+    // 記在帳號擁有者名下：被分享者自己核准時，擁有者也看得到結果
+    actor_user_id: user.id, owner_user_id: res.account_owner ?? user.id, actor_type: "user", account_id: res.account_id, connection_id: res.connection_id,
     event: decision === "approve" ? "approval.approve" : "approval.deny", outcome: "ok", ...reqInfo(c),
     ...(grantSeconds ? { detail: { grant_seconds: grantSeconds, grant_id: grantId } } : decision === "deny_revoke" ? { detail: { revoked: true } } : {}),
   });
@@ -585,10 +603,11 @@ app.get("/grants", async (c) => {
 
 app.delete("/grants/:id", async (c) => {
   const user = c.get("user");
-  const r = await c.env.DB.prepare(`UPDATE approval_grants SET revoked_at = ? WHERE id = ? AND owner_id = ? AND revoked_at IS NULL RETURNING account_id, connection_id`)
-    .bind(now(), c.req.param("id"), user.id).first<{ account_id: string; connection_id: string }>();
+  const r = await c.env.DB.prepare(`UPDATE approval_grants SET revoked_at = ? WHERE id = ? AND owner_id = ? AND revoked_at IS NULL
+      RETURNING account_id, connection_id, (SELECT owner_id FROM accounts WHERE id = approval_grants.account_id) AS account_owner`)
+    .bind(now(), c.req.param("id"), user.id).first<{ account_id: string; connection_id: string; account_owner: string | null }>();
   if (!r) throw new HttpError(404, "Grant not found", "grant_not_found");
-  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", account_id: r.account_id, connection_id: r.connection_id, event: "grant.revoke", outcome: "ok", ...reqInfo(c) });
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: r.account_owner ?? user.id, actor_type: "user", account_id: r.account_id, connection_id: r.connection_id, event: "grant.revoke", outcome: "ok", ...reqInfo(c) });
   return c.json({ ok: true });
 });
 
@@ -637,10 +656,12 @@ app.post("/push/subscribe", async (c) => {
     await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "push.add", outcome: "ok", ...reqInfo(c),
       ...(prev && { detail: { moved_from_another_user: true } }) });
   }
-  // 每人最多 5 台裝置：多的刪掉最舊的
-  await c.env.DB.prepare(
-    `DELETE FROM push_subs WHERE user_id = ?1 AND id NOT IN (SELECT id FROM push_subs WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 5)`,
-  ).bind(c.get("user").id).run();
+  // 每人最多 5 台裝置：多的刪掉最舊的。只在重新驗證過時做，沒驗證的請求不能擠掉別台（同時送出也一樣）
+  if (hasSudo(c)) {
+    await c.env.DB.prepare(
+      `DELETE FROM push_subs WHERE user_id = ?1 AND id NOT IN (SELECT id FROM push_subs WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 5)`,
+    ).bind(c.get("user").id).run();
+  }
   return c.json({ ok: true });
 });
 
@@ -819,9 +840,10 @@ app.post("/admin/invites", requireAdmin, async (c) => {
 });
 
 app.delete("/admin/invites/:id", requireAdmin, async (c) => {
-  const r = await c.env.DB.prepare(`UPDATE invites SET expires_at = ? WHERE id = ? AND used_at IS NULL`).bind(now() - 1, c.req.param("id")).run();
-  if (r.meta.changes) {
-    await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: null, actor_type: "user", event: "invite.revoke", outcome: "ok", ...reqInfo(c) });
+  const r = await c.env.DB.prepare(`UPDATE invites SET expires_at = ? WHERE id = ? AND used_at IS NULL RETURNING target_user_id`)
+    .bind(now() - 1, c.req.param("id")).first<{ target_user_id: string | null }>();
+  if (r) {
+    await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: r.target_user_id, actor_type: "user", event: "invite.revoke", outcome: "ok", ...reqInfo(c) });
   }
   return c.json({ ok: true });
 });

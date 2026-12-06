@@ -960,6 +960,21 @@ try {
     check("with re-auth the 6th device replaces the oldest", sixthOk.status === 200 && devs2.length === 5, `${sixthOk.status} ${devs2.length}`);
     for (const ep of eps) await inPage(alice.page, "POST", "/app-api/push/unsubscribe", { endpoint: ep });
 
+    // 接受分享要重新驗證；不存在的分享不能「取消」（也不會寫紀錄）
+    const ghId = (await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.find((a) => a.issuer === "GitHub" && a.mine)?.id;
+    const fid = (await inPage(alice.page, "GET", "/app-api/users")).body.users.find((u) => u.display_name === "小明")?.id;
+    const inv = await inPage(alice.page, "POST", `/app-api/accounts/${ghId}/shares`, { user_id: fid });
+    await expireSudo();
+    const acc = await inPage(friend.page, "POST", `/app-api/accounts/${ghId}/shares/accept`);
+    check("accepting a share needs re-auth", inv.status === 200 && acc.status === 403 && acc.body?.error === "reauth_required", `${inv.status} ${acc.status}`);
+    const fvInv = (await inPage(friend.page, "GET", "/app-api/vault")).body;
+    check("rejected accept leaves the share pending", !fvInv.accounts.some((a) => a.id === ghId) && fvInv.share_invitations.some((s) => s.account_id === ghId || s.issuer === "GitHub"));
+    const un = await inPage(alice.page, "DELETE", `/app-api/accounts/${ghId}/shares/${fid}`);
+    const unAgain = await inPage(alice.page, "DELETE", `/app-api/accounts/${ghId}/shares/${fid}`);
+    check("unsharing a share that does not exist returns 404", un.status === 200 && unAgain.status === 404, `${un.status} ${unAgain.status}`);
+    const unshareLogs = (await inPage(alice.page, "GET", "/app-api/audit")).body.entries.filter((e) => e.event === "account.unshare" && e.account_id === ghId);
+    check("only the real unshare is logged", unshareLogs.length === 1, `${unshareLogs.length}`);
+
     // 刪別台推播裝置、改名、把連線改成「全部帳號」都要重新驗證
     await inPage(alice.page, "POST", "/app-api/push/subscribe", { subscription: { endpoint: eps[0], keys } });
     const devId = (await inPage(alice.page, "GET", "/app-api/push/devices")).body.devices[0]?.id;

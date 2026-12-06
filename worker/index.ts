@@ -103,7 +103,8 @@ function makeProvider(env: Env) {
 
 /** 動態註冊的全站每日上限：預設 100（免費方案 KV 每天只能寫 1000 次），0 = 關閉 */
 function dcrDailyLimit(env: Env): number {
-  const n = Number(env.DCR_DAILY_LIMIT ?? 100);
+  const raw = env.DCR_DAILY_LIMIT?.trim();
+  const n = raw ? Number(raw) : 100;
   return Number.isInteger(n) && n >= 0 ? n : 100;
 }
 

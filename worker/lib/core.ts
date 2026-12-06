@@ -183,18 +183,6 @@ export async function auditDenied(env: Env, conn: Connection, ownerId: string | 
 /** 共用帳號上會公開給所有共用者的事件：只有「取用」相關，不含改名、分享名單等 */
 export const SHARED_ACCESS_EVENTS = `('code.issue', 'code.view', 'code.copy', 'approval.request', 'approval.approve', 'approval.deny', 'account.export')`;
 
-/**
- * 使用者看得到的紀錄：
- *  - 自己做的事
- *  - 別人對「自己擁有的帳號」做的事
- *  - 被分享的帳號上，從被分享那一刻起，所有人的取用事件（不回溯分享前的紀錄）
- */
-export const AUDIT_VISIBLE_SQL = `(
-  l.actor_user_id = ?1 OR l.owner_user_id = ?1
-  OR (l.event IN ${SHARED_ACCESS_EVENTS} AND EXISTS (
-    SELECT 1 FROM shares s WHERE s.account_id = l.account_id AND s.grantee_id = ?1 AND s.accepted_at IS NOT NULL AND l.ts >= s.accepted_at))
-)`;
-
 // ---------- 驗證碼 ----------
 
 export interface CodeResult {
@@ -269,10 +257,10 @@ export async function issueCodeForConnection(
   const started = Date.now();
   let grantId: string | null = null;
   let justApproved = false;
+  // 誰來核准：帳號開了審核就是帳號擁有者；只是連線開了「一律要審核」就是連線主人自己
+  // （被分享者替自己的 AI 把關，不應該去吵帳號擁有者）。核准、授權都要是這個人給的才算
+  const approver = account.require_approval ? account.owner_id : conn.user_id;
   if (account.require_approval || conn.always_ask) {
-    // 誰來核准：帳號開了審核就是帳號擁有者；只是連線開了「一律要審核」就是連線主人自己
-    // （被分享者替自己的 AI 把關，不應該去吵帳號擁有者）。核准、授權都要是這個人給的才算
-    const approver = account.require_approval ? account.owner_id : conn.user_id;
     // 先用掉已核准的那一次（核准時若同時給了限時授權，這筆也要消耗掉，不然取消授權後還能多拿一次）
     const consumed = await env.DB.prepare(
       `UPDATE approvals SET status = 'consumed' WHERE id = (
@@ -305,8 +293,8 @@ export async function issueCodeForConnection(
   }
   const result = await computeCode(env, account, opts.minValiditySeconds);
   await audit(env, { ...base, event: "code.issue", outcome: "ok", ...(grantId && { detail: { grant_id: grantId } }) });
-  // 剛按過核准的人已經知道了，不用再通知
-  if (account.notify_access && !justApproved) ctx.waitUntil(notifyAccess(env, conn, account).catch((e) => console.error("notifyAccess", (e as Error).message)));
+  // 帳號擁有者剛按過核准就不用再通知；核准的是被分享者時，擁有者還是要收到取碼通知
+  if (account.notify_access && !(justApproved && approver === account.owner_id)) ctx.waitUntil(notifyAccess(env, conn, account).catch((e) => console.error("notifyAccess", (e as Error).message)));
   return {
     status: "ok", result, approval: justApproved ? "approved" : grantId ? "temporary_grant" : "not_required",
     waited_seconds: Math.round((Date.now() - started) / 1000),
@@ -342,8 +330,8 @@ async function waitForApproval(
   if (!pending) {
     // 最近被拒絕的（5 分鐘內）直接回拒絕，不要一直推播
     const denied = await env.DB.prepare(
-      `SELECT id FROM approvals WHERE connection_id = ? AND account_id = ? AND status = 'denied' AND decided_at > ? LIMIT 1`,
-    ).bind(conn.id, account.id, t - 300).first<{ id: string }>();
+      `SELECT id FROM approvals WHERE connection_id = ? AND account_id = ? AND owner_id = ? AND status = 'denied' AND decided_at > ? LIMIT 1`,
+    ).bind(conn.id, account.id, approver, t - 300).first<{ id: string }>();
     if (denied) return { status: "denied", id: denied.id };
 
     // 每個連線每天最多 30 則核准推播：別人的連線灌爆也不會影響你自己的 AI

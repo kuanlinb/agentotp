@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorMessage } from "@/lib/api";
-import { useT } from "@/i18n";
+import { tr, useT } from "@/i18n";
 import { common } from "@/i18n/common";
 import { backupMsgs } from "@/i18n/backup";
 import { BackupError, decryptBackup, encryptBackup, gaCompatible, toMigrationUris, toOtpauth } from "@shared/backup";
@@ -26,7 +26,9 @@ function download(name: string, text: string, type: string) {
 }
 
 async function fetchAccounts(): Promise<OtpParams[]> {
-  return (await api<{ accounts: OtpParams[] }>("POST", "/app-api/export")).accounts;
+  const r = await api<{ accounts: OtpParams[]; failed?: { issuer: string; label: string }[] }>("POST", "/app-api/export");
+  if (r.failed?.length) toast.warning(tr(backupMsgs).exportSkipped(r.failed.map((f) => f.issuer).join(", ")));
+  return r.accounts;
 }
 
 export function BackupActions() {

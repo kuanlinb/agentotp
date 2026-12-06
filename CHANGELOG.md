@@ -52,6 +52,16 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
   counter when it fills up. IPv6 addresses are grouped by prefix after expanding `::`, and new-connector registration
   is limited per IPv6 /48. When the daily registration limit is reached, the error names the alternatives (URL-based
   client ids, `abx_` tokens).
+- Accepting a share invitation needs passkey re-authentication. A user can hold at most 20 pending invitations, apart
+  from the 100 accepted shares, so unanswered invitations cannot fill up the limit.
+- When the grantee approves a request on a shared account (their connection has "always ask"), the owner still gets
+  the access notification, and the approval appears in the owner's activity log. A grantee's denial no longer blocks
+  the owner's approval flow for five minutes, and the other way round. "Don't ask again" grants the owner gave
+  earlier no longer count when only the grantee's connection has "always ask"; the grantee has to grant again.
+- Removing a share that does not exist returns 404 and writes nothing to the owner's activity log.
+- Revoking a recovery link appears in the affected user's activity log.
+- Export skips accounts that cannot be decrypted and names them, instead of failing the whole backup; a failed export
+  no longer counts toward the daily limit. An empty `DCR_DAILY_LIMIT` means the default (100) instead of 0.
 
 ### Changed
 - `scripts/gen-secrets.mjs` now generates `AGENTOTP_SECRET` (and an optional `VAPID_SUBJECT`) instead of the

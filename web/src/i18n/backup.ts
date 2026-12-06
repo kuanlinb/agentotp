@@ -51,6 +51,7 @@ export const backupMsgs = defineMessages({
     pushStale: "The notification key still uses an old key. Re-encrypt before you remove the old secret, or notifications stop working.",
     unreadable: (n: number) => `${n} accounts use a key that is no longer set. Put the old secret back in AGENTOTP_SECRET_PREVIOUS to re-encrypt them.`,
     rekeyFailed: (n: number) => `${n} accounts could not be decrypted (damaged data). Keep the old secret until you have checked them.`,
+    exportSkipped: (names: string) => `These accounts could not be decrypted and are not in the backup: ${names}`,
     keepOld: "Do not remove the old secret yet.",
   },
   "zh-Hant": {
@@ -101,6 +102,7 @@ export const backupMsgs = defineMessages({
     pushStale: "推播金鑰還在用舊的根金鑰加密。拿掉舊金鑰之前要先重新加密，否則通知會全部失效。",
     unreadable: (n: number) => `有 ${n} 個帳號用的金鑰已經不在設定裡。把舊的根金鑰放回 AGENTOTP_SECRET_PREVIOUS 才能重新加密。`,
     rekeyFailed: (n: number) => `有 ${n} 個帳號解不開（資料可能損壞）。確認之前先不要拿掉舊金鑰。`,
+    exportSkipped: (names: string) => `這些帳號解不開，沒有放進備份：${names}`,
     keepOld: "先不要拿掉舊金鑰。",
   },
 });
