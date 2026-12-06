@@ -305,7 +305,7 @@ auth.post("/device-link", requireUser, async (c) => {
     c.env.DB.prepare(`INSERT INTO challenges (id, purpose, user_id, challenge, data, expires_at) VALUES (?, 'device-link', ?, '', NULL, ?)`)
       .bind(await sha256hex(token), user.id, now() + DEVICE_LINK_TTL),
   ]);
-  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "invite.create", outcome: "ok", ...reqMeta(c.req.raw), detail: { kind: "device" } });
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "device_link.create", outcome: "ok", ...reqMeta(c.req.raw) });
   return c.json({ url: `${c.env.ORIGIN}/add-device#${token}`, expires_in: DEVICE_LINK_TTL });
 });
 
@@ -372,7 +372,9 @@ auth.post("/device-link/verify", async (c) => {
   ).bind(cred.id, userId, isoBase64URL.fromBuffer(cred.publicKey), cred.counter, JSON.stringify(cred.transports ?? []),
     v.registrationInfo.credentialDeviceType, v.registrationInfo.credentialBackedUp ? 1 : 0,
     passkeyName(body.passkey_name, v.registrationInfo.aaguid), now()).run();
-  await audit(c.env, { actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: "passkey.add", outcome: "ok", ...reqMeta(c.req.raw), detail: { via: "device_link" } });
+  await audit(c.env, { actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: "passkey.device_link", outcome: "ok", ...reqMeta(c.req.raw) });
+  // 其他裝置收到通知：連結被別人拿去用時，本人會知道
+  await notifyUser(c.env, userId, (tx) => ({ ...tx.deviceLinkPasskey(), url: "/settings" })).catch((e: Error) => console.error("device link notify failed", e.message));
   await createSession(c, userId, cred.id);
   return c.json({ ok: true });
 });

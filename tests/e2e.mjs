@@ -677,6 +677,8 @@ try {
     check("the phone link is gone from the address bar", !(await phone.page.evaluate(() => location.hash)));
     check("the computer sees the phone was added", await dlg.getByRole("heading", { name: "手機加好了" }).waitFor({ timeout: 15000 }).then(() => true, () => false));
     check("the user now has one more passkey", (await inPage(alice.page, "GET", "/app-api/passkeys")).body.passkeys.length === before + 1);
+    const dlAudit = (await inPage(alice.page, "GET", "/app-api/audit")).body.entries.map((e) => e.event);
+    check("activity records the add-device link and the new passkey", dlAudit.includes("device_link.create") && dlAudit.includes("passkey.device_link"), dlAudit.slice(0, 6).join(","));
     await dlg.getByRole("button", { name: "完成" }).click();
     const again = await newUser(browser, "Alice-third");
     await again.page.goto(link);

@@ -5,27 +5,53 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
-### Fixed
-- A root secret made by a password manager (43 or more letters and digits) now works at any length. Before, some
-  lengths (45, 49, …) failed on the setup page; the Node scripts already read them, and still get the same key.
-
-### Changed
-- The deploy page, READMEs and `docs/deploy.md` suggest a password-manager password as the root secret and give a
-  Windows PowerShell command next to `openssl`.
-- `vite.config.ts` no longer uses `__dirname`, so builds (including Cloudflare's) stop printing Vite's config-loader
-  warning four times.
+A round of first-time-user fixes: deploying, the first sign-in, adding a phone, connecting an AI and approving it.
 
 ### Added
+- **Add a device by QR code.** Settings and the vault show a QR code for a one-time link (10 minutes, needs a fresh
+  identity check, 20 a day). Opening it on the phone adds a passkey there and signs in. Your other devices get a
+  notification, and the activity log shows "created an add-device link" and "added a passkey on a new device".
+- **Root secret problems get their own page.** When `AGENTOTP_SECRET` is missing or can't be read, the site says so
+  and how to fix it instead of failing on setup. The setup page explains what to do when the pasted secret is
+  wrong, and accepts a pasted `AGENTOTP_SECRET="..."` line.
+- A get-started checklist on the vault (hide it once done), and a notice when an account has "Ask me first" on but
+  no device has notifications turned on.
+- **Updating a copy made by the Deploy button.** Those copies are clones, not forks, so GitHub has no Sync fork.
+  Actions → Update AgentOTP (`.github/workflows/update.yml`) installs a release, keeps your Worker name, vars and
+  D1/KV ids, drops the upstream Dependabot config and refuses to go back to an older version.
+- When you create an API token or allow a connector, you can turn on "Ask me first" for each account right there.
+- Every AI setup tab ends with a "Try it" step.
 - `npm run deploy` ends with "AgentOTP is deployed", the site's address and the next step. The Deploy to Cloudflare
   button leaves people on the build log, which used to end without saying what to do.
-- docs/deploy.md has a short "If the button's deploy fails" section for the two errors seen while testing the
-  Deploy to Cloudflare button.
 - A root-secret generator page (`docs/secret/`, served by GitHub Pages) that makes the secret in the browser and sends
-  nothing. It picks English or Traditional Chinese from the browser, and an English / 中文 button switches between
-  them (`?lang=en` or `?lang=zh` in the link also works). Right under the deploy button, the READMEs now list four ways to make the secret: that page, a Mac
-  Terminal command, a Windows PowerShell command, or a password manager, each with step-by-step instructions.
-- After you allow a request, the message now says that an AI still waiting gets the code right away; before, it
-  said the AI would only get it on its next call.
+  nothing, in English or Traditional Chinese. The READMEs list four ways to make the secret: that page, a Mac Terminal
+  command, a Windows PowerShell command, or a password manager.
+
+### Changed
+- The READMEs start with a numbered "Get started" (what you need, make the secret, deploy, open on your phone,
+  notifications, connect your AI). docs/deploy.md explains every field on Cloudflare's deploy page, including not
+  turning on Cloudflare Access, and what to do when the deploy fails.
+- One name for the approval setting everywhere: "Ask me first" / 「先問我」. Vault cards show "Asks you first".
+- Approval page: a live countdown, an Allow button that stays put, "Ask me again" choices under it, and "always
+  allow" as a separate step you confirm.
+- Activity: denials have a red mark, repeated denials are merged, and rows name the account or connection.
+- Claude Code setup commands use `--scope user`, so the server works in every folder.
+- The consent page shows the AgentOTP name and who is signed in, and warns about ticking an account only after you
+  press Allow.
+- Settings has an Advanced section for key rotation; toasts sit bottom-right on desktop; the sign-in button is
+  shorter.
+- `npm run deploy` hides the expected migration error on a first deploy and skips a second `vite build` on
+  Cloudflare's build servers.
+- CodeQL runs only in kuanlinb/agentotp, not in copies.
+- `vite.config.ts` no longer uses `__dirname`, so builds stop printing Vite's config-loader warning four times.
+
+### Fixed
+- Any root secret of 43 or more characters now works, such as a password-manager password. Before, some lengths
+  failed on the setup page. Secrets that worked before give the same key; the Node scripts match.
+- When no device of the approver has notifications on, the AI is no longer told a notification was sent; it is told
+  to have them open the site.
+- After you allow a request, the message now says that an AI still waiting gets the code right away.
+- Cancelling a passkey prompt shows "cancelled" instead of a generic error.
 
 ## [2.2.0] - 2026-12-07
 

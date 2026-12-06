@@ -219,7 +219,7 @@ function GetStarted({ accounts, connections, devices, onAdd, onPhone }: {
   );
 }
 
-/** 開了「AI 取碼要先問我」卻沒有任何裝置收得到通知：一直顯示，直到開了通知為止 */
+/** 開了「先問我」卻沒有任何裝置收得到通知：一直顯示，直到開了通知為止 */
 function PushNotice({ accounts, connections, devices, onPhone, onChanged }: {
   accounts: VaultAccount[]; connections: SetupConn[]; devices: { ua: string | null }[]; onPhone: () => void; onChanged: () => void;
 }) {
@@ -341,7 +341,11 @@ function CodeCard({ a, now, fetchedAt, onMore }: { a: VaultAccount; now: number;
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate font-semibold">{a.issuer}</span>
-            {a.require_approval && <Lock className="size-3.5 shrink-0 text-warning" aria-label={t.aiNeedsApproval} />}
+            {a.require_approval && (
+              <span className="flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-warning" title={t.aiNeedsApprovalHint}>
+                <Lock className="size-3.5" aria-hidden />{t.aiNeedsApproval}
+              </span>
+            )}
             {!a.mine && <Badge variant="secondary" className="h-5 shrink-0 gap-1 px-1.5 text-[10px]"><Users className="size-3" />{a.owner_name}</Badge>}
           </div>
           {a.error ? <div className="truncate text-xs text-destructive">{t.unreadable}</div>
