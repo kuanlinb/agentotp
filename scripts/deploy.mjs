@@ -48,7 +48,7 @@ const deployed = spawnSync(npx, ["wrangler", "deploy", ...(dryRun ? ["--dry-run"
   { stdio: ["inherit", "pipe", "inherit"], shell: win, cwd: ROOT, encoding: "utf8" });
 process.stdout.write(deployed.stdout || "");
 if (deployed.status !== 0) process.exit(deployed.status ?? 1);
-const url = (deployed.stdout || "").match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
+const url = (deployed.stdout || "").match(/https:\/\/[\w.-]+\.workers\.dev\b/)?.[0];
 
 if (!dryRun && !overlay) d1("apply");
 
