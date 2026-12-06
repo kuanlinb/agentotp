@@ -2,6 +2,9 @@
 // Nothing is sent anywhere; the page's Content-Security-Policy allows no network requests.
 "use strict";
 
+// 外部連結都開新分頁，使用者不用再按返回才回得來
+const DEPLOY = "https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp";
+
 const STR = {
   en: {
     lang: "en",
@@ -14,7 +17,8 @@ const STR = {
     copyFailed: "Couldn't copy automatically. Select the text above and copy it.",
     s1: "<b>Copy it</b> with the button above.",
     s2: "<b>Save it in your password manager</b> as a new item, for example \"AgentOTP root secret\". If you lose it, the codes in your vault cannot be decrypted.",
-    s3: "<b>Paste it into <code>AGENTOTP_SECRET</code></b> on the Cloudflare deploy page.",
+    s3: "<b>Paste it into <code>AGENTOTP_SECRET</code></b> on the Cloudflare deploy page. Not open yet? " +
+      `<a href="${DEPLOY}" target="_blank" rel="noopener">Open the deploy page</a> (opens in a new tab).`,
     s4: "<b>After the deploy</b>, open your new site and paste it once more to become its admin.",
     own: "Prefer to make it on your own computer? ",
     ownLink: "Mac, Windows and password-manager steps",
@@ -37,7 +41,8 @@ const STR = {
     copyFailed: "沒辦法自動複製，請選取上面的文字手動複製。",
     s1: "<b>按上面的按鈕複製</b>。",
     s2: "<b>存進你的密碼管理器</b>，新增一筆項目，例如「AgentOTP 根金鑰」。弄丟的話，保險箱裡的驗證碼就解不開了。",
-    s3: "<b>貼到 Cloudflare 部署頁面的 <code>AGENTOTP_SECRET</code></b> 欄位。",
+    s3: "<b>貼到 Cloudflare 部署頁面的 <code>AGENTOTP_SECRET</code></b> 欄位。還沒打開部署頁面的話，" +
+      `<a href="${DEPLOY}" target="_blank" rel="noopener">按這裡打開</a>（會開新分頁）。`,
     s4: "<b>部署完成後</b>，打開你的新網站，再貼一次，就會成為管理員。",
     own: "想在自己的電腦上產生？",
     ownLink: "Mac、Windows 和密碼管理器的做法",
