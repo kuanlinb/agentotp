@@ -16,13 +16,12 @@
     "types": [
       "@cloudflare/workers-types"
     ],
-    "baseUrl": ".",
     "paths": {
       "@/*": [
-        "web/src/*"
+        "./web/src/*"
       ],
       "@shared/*": [
-        "shared/*"
+        "./shared/*"
       ]
     }
   },
