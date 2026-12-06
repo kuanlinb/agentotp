@@ -87,7 +87,9 @@ app.get("/accounts", async (c) => {
   const user = c.get("user");
   const accounts = await visibleAccounts(c.env, user.id);
   return c.json({
-    accounts: accounts.map((a) => ({ id: a.id, issuer: a.issuer, label: a.label, owner_name: a.owner_name, mine: a.owner_id === user.id })),
+    accounts: accounts.map((a) => ({ id: a.id, issuer: a.issuer, label: a.label, owner_name: a.owner_name, mine: a.owner_id === user.id,
+      // 「先問我」：同意頁和建立 token 時讓使用者逐帳號設定；分享來的帳號只顯示會問誰
+      require_approval: !!a.require_approval })),
   });
 });
 
