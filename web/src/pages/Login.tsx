@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { Copy, Fingerprint, Link2, Loader2, TriangleAlert } from "lucide-react";
+import { Copy, Fingerprint, Link2, Loader2, MonitorSmartphone, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { ApiError, loginWithPasskey } from "@/lib/api";
+import { ApiError, errorMessage, loginWithPasskey } from "@/lib/api";
 import { inAppBrowser, passkeySupported, unlockMethod } from "@/lib/browser";
+import { isIOS } from "@/lib/push";
+import { Link } from "@/lib/router";
 import { InstallHint } from "@/components/InstallHint";
 import { Dial } from "@/components/Dial";
 import { APP_NAME } from "@shared/brand";
@@ -21,7 +23,7 @@ export function VaultShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function LoginPage({ onDone }: { onDone: () => Promise<void> }) {
+export function LoginPage({ onDone, recoverEnabled = false }: { onDone: () => Promise<void>; recoverEnabled?: boolean }) {
   const t = useT(loginMsgs);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export function LoginPage({ onDone }: { onDone: () => Promise<void> }) {
       await onDone();
     } catch (e) {
       const err = e as Error;
-      if (e instanceof ApiError) setProblem(e.message);
+      if (e instanceof ApiError) setProblem(errorMessage(e));
       else if (err?.name === "NotAllowedError" || err?.name === "AbortError") {
         setProblem(t.notSignedIn);
       } else setProblem(err?.message || t.loginFailed);
@@ -68,7 +70,7 @@ export function LoginPage({ onDone }: { onDone: () => Promise<void> }) {
         <Button size="lg" onClick={copyLink} className="h-14 w-full rounded-2xl text-base font-semibold"><Copy className="size-5" /> {t.copyLink}</Button>
       ) : (
       <Button size="lg" onClick={login} disabled={busy}
-        className="h-14 w-full rounded-2xl bg-brass text-base font-semibold text-ink shadow-[0_10px_30px_-10px_rgba(227,178,90,0.6)] hover:bg-brass/90">
+        className="h-auto min-h-14 w-full whitespace-normal rounded-2xl bg-brass py-3 text-base font-semibold text-ink shadow-[0_10px_30px_-10px_rgba(227,178,90,0.6)] hover:bg-brass/90">
         {busy ? <Loader2 className="animate-spin" /> : <Fingerprint className="size-5" />}
         {unlock.label}
       </Button>
@@ -82,13 +84,24 @@ export function LoginPage({ onDone }: { onDone: () => Promise<void> }) {
         <p className="mt-1.5 text-muted-foreground">
           {t.firstDescA}<b className="text-foreground">{t.firstDescB}</b>{t.firstDescC}<span className="font-mono text-xs">#</span>{t.firstDescD}
         </p>
-        <p className="mt-2 text-sm text-muted-foreground">{t.lostPasskey}</p>
       </div>
+      <div className="mt-3 rounded-2xl border border-border bg-card/60 p-4 text-sm">
+        <p className="flex items-center gap-2 font-semibold"><MonitorSmartphone className="size-4 text-brass" /> {t.otherDevice}</p>
+        <p className="mt-1.5 text-muted-foreground">{t.otherDeviceDesc}</p>
+        {isIOS() && <p className="mt-2 text-muted-foreground">{t.iphoneSteps}</p>}
+      </div>
+      <p className="mt-4 text-center text-sm text-muted-foreground">{t.lostPasskey}</p>
+      {recoverEnabled && (
+        <p className="mt-2 text-center text-sm">
+          <Link to="/recover" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">{t.adminRecover}</Link>
+        </p>
+      )}
       {!iab && <div className="mt-4"><InstallHint /></div>}
     </VaultShell>
   );
 }
 
+/** 品牌標誌：和登入頁、邀請頁同一個保險箱轉盤（靜止不轉） */
 export function Brand({ size = 40 }: { size?: number }) {
-  return <img src="/icon-192.png" width={size} height={size} alt="" className="rounded-[24%]" />;
+  return <Dial size={size} spin={false} />;
 }

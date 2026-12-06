@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Archive, Bell, BellOff, Check, KeySquare, Fingerprint, Globe, Loader2, LogOut, MonitorSmartphone, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users, X } from "lucide-react";
+import { Archive, Bell, BellOff, Check, ChevronDown, ChevronRight, KeySquare, Fingerprint, Globe, Loader2, LogOut, MonitorSmartphone, Pencil, Plus, ShieldCheck, Smartphone, Trash2, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { addPasskey, api, errorMessage, guessDeviceName } from "@/lib/api";
+import { addPasskey, api, errorMessage, guessDeviceName, isPhoneUa } from "@/lib/api";
+import { PhoneSetupDialog } from "@/components/PhoneSetup";
 import { currentSubscription, disablePush, enablePush, isIOS, isStandalone, pushSupported } from "@/lib/push";
 import { relTime } from "@/lib/time";
 import { PageHeader, useMe } from "@/App";
@@ -34,6 +35,7 @@ export function SettingsPage() {
   const [devices, setDevices] = useState<PushDevice[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [phoneOpen, setPhoneOpen] = useState(false);
 
   const load = useCallback(async () => {
     const [p, s] = await Promise.all([
@@ -142,10 +144,20 @@ export function SettingsPage() {
               </li>
             ))}
           </ul>
-          <Button variant="outline" size="sm" className="mt-3" disabled={!!busy} onClick={() => run("addkey", () => addPasskey(guessDeviceName()), t.passkeyAdded)}>
-            {busy === "addkey" ? <Loader2 className="animate-spin" /> : <Plus />} {t.addPasskey}
-          </Button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!isPhoneUa() && (
+              <Button size="sm" disabled={!!busy} onClick={() => setPhoneOpen(true)}><Smartphone /> {t.addPhone}</Button>
+            )}
+            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("addkey", () => addPasskey(guessDeviceName()), t.passkeyAdded)}>
+              {busy === "addkey" ? <Loader2 className="animate-spin" /> : <Plus />} {t.addPasskey}
+            </Button>
+          </div>
           <p className="mt-2 text-xs text-muted-foreground">{t.passkeyHelp}</p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {t.lostAll}
+            {me?.role === "admin" && <> {t.lostAllAdmin} <a href="/recover" className="underline underline-offset-4 hover:text-foreground">{t.recoverLink}</a></>}
+          </p>
+          <PhoneSetupDialog open={phoneOpen} onOpenChange={setPhoneOpen} onAdded={() => { load().catch(() => {}); }} />
         </Section>
 
         <Section icon={MonitorSmartphone} title={t.sessionsTitle} collapsible>
@@ -184,6 +196,12 @@ export function SettingsPage() {
         {me?.role === "admin" && (
           <Section icon={KeySquare} title={tb.keysTitle} desc={tb.keysDesc} collapsible>
             <KeysPanel />
+            <details className="group/adv mt-4 rounded-xl border px-3 py-2.5 text-sm">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium">
+                <ChevronRight className="size-4 text-muted-foreground transition-transform group-open/adv:rotate-90" />{tb.keysAdvanced}
+              </summary>
+              <p className="mt-2 text-muted-foreground">{tb.keysRotate}</p>
+            </details>
           </Section>
         )}
 
@@ -221,11 +239,15 @@ function Section({ icon: Icon, title, desc, children, collapsible = false }: {
   if (collapsible) {
     return (
       <details className="group rounded-2xl border bg-card shadow-sm">
-        <summary className="flex cursor-pointer list-none items-center gap-2 p-4 font-semibold">
-          <Icon className="size-4 text-brass" />{title}
-          <span className="ml-auto text-xs font-normal text-muted-foreground group-open:hidden">{t.expand}</span>
+        <summary className="flex cursor-pointer list-none items-center gap-2 p-4">
+          {/* 和不能收合的區塊用同一種標題（h2 是標題字型） */}
+          <h2 className="flex items-center gap-2 font-semibold"><Icon className="size-4 text-brass" />{title}</h2>
+          <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="group-open:hidden">{t.expand}</span>
+            <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
+          </span>
         </summary>
-        <div className="px-4 pb-4">
+        <div className="-mt-2 px-4 pb-4">
           {desc && <p className="text-sm text-muted-foreground">{desc}</p>}
           <div className="mt-3">{children}</div>
         </div>

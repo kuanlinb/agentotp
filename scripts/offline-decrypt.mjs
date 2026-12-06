@@ -37,11 +37,23 @@ export async function decryptUserBackup(file, passphrase) {
   return JSON.parse(new TextDecoder().decode(plain)).accounts;
 }
 
-/** 根金鑰 → 資料金鑰（HKDF-SHA256，salt "authbox/v1"，info "data-key"），版本號是 "s" + sha256 前 8 碼 */
-function decodeSecret(s) {
-  s = s.trim();
-  return /^[0-9a-f]+$/i.test(s) && s.length % 2 === 0 && s.length >= 64 ? Buffer.from(s, "hex") : Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+/**
+ * 根金鑰的 bytes，和 shared/keys.ts 的 decodeSecret 同樣規則（test/unit/keys.test.ts 會核對兩邊一致）：
+ * hex（64 個字元以上）→ base64 / base64url（至少 32 bytes）→ 其他 43 個字元以上的字串用 UTF-8 bytes（例如帶符號的密碼）
+ */
+export function decodeSecret(input) {
+  const s = String(input).trim();
+  if (/^[0-9a-f]+$/i.test(s) && s.length % 2 === 0 && s.length >= 64) return Buffer.from(s, "hex");
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");
+  if (/^[A-Za-z0-9+/]+=*$/.test(b64)) {
+    const bytes = Buffer.from(b64, "base64");
+    if (bytes.length >= 32) return bytes;
+  }
+  if (s.length >= 43) return Buffer.from(s, "utf8");
+  throw new Error("根金鑰太短（至少 43 個字元，或 64 個 hex 字元）");
 }
+
+/** 根金鑰 → 資料金鑰（HKDF-SHA256，salt "authbox/v1"，info "data-key"），版本號是 "s" + sha256 前 8 碼 */
 export function keyringFromSecrets(secrets) {
   const keys = new Map();
   if (secrets.ENC_KEYS) {

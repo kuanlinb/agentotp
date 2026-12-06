@@ -4,23 +4,47 @@ const SALT = new TextEncoder().encode("authbox/v1");
 
 export type KeyPurpose = "data-key" | "login-hmac" | "setup-proof" | "cookie";
 
-/** 接受 hex（64 個字元以上）或 base64 / base64url；至少 32 bytes */
+/** 不是 hex / base64 的根金鑰（例如密碼管理器產生、帶符號的密碼）最少要幾個字元 */
+export const MIN_TEXT_SECRET = 43;
+
+/**
+ * 根金鑰的 bytes，依序判斷：
+ * 1. hex（64 個字元以上、偶數長度）
+ * 2. base64 / base64url（解出來至少 32 bytes）
+ * 3. 其他 43 個字元以上的字串（例如帶符號的密碼）：直接用它的 UTF-8 bytes
+ * 1、2 的結果和以前完全一樣，既有部署推出的金鑰不變。scripts/offline-decrypt.mjs 有一份同樣邏輯的 Node 版本。
+ */
 export function decodeSecret(input: string): Uint8Array<ArrayBuffer> {
   const s = input.trim();
-  let bytes: Uint8Array<ArrayBuffer>;
   if (/^[0-9a-f]+$/i.test(s) && s.length % 2 === 0 && s.length >= 64) {
-    bytes = new Uint8Array(s.match(/../g)!.map((h) => parseInt(h, 16)));
-  } else {
-    let b64 = s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");
-    if (!/^[A-Za-z0-9+/]+=*$/.test(b64)) throw Object.assign(new Error("Root secret must be base64 or hex"), { code: "root_secret_format" });
+    return new Uint8Array(s.match(/../g)!.map((h) => parseInt(h, 16)));
+  }
+  let b64 = s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");
+  if (/^[A-Za-z0-9+/]+=*$/.test(b64)) {
     // 密碼管理器產生的英數密碼長度不一定是 base64 的合法長度：多出的最後一個字元不成一個 byte，
     // 和 Node 的 Buffer.from(s, "base64")（腳本用的）一樣直接忽略，兩邊才會推出同一把金鑰
     b64 = b64.replace(/=+$/, "");
     if (b64.length % 4 === 1) b64 = b64.slice(0, -1);
-    bytes = Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+    const bytes = Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+    if (bytes.length >= 32) return bytes;
   }
-  if (bytes.length < 32) throw Object.assign(new Error("Root secret is too short (at least 32 bytes)"), { code: "root_secret_short" });
-  return bytes;
+  if (s.length >= MIN_TEXT_SECRET) return new TextEncoder().encode(s) as Uint8Array<ArrayBuffer>;
+  throw Object.assign(new Error(`Root secret is too short (at least ${MIN_TEXT_SECRET} characters, or 64 hex digits)`), { code: "root_secret_short" });
+}
+
+/**
+ * 使用者貼上的根金鑰：去掉前後空白；貼的是整行設定（AGENTOTP_SECRET="..."、export AGENTOTP_SECRET=...）
+ * 就只留值。回傳要試的候選值（多半只有一個）：只有值本身被引號包住時，才會先試去掉引號、再試原樣。
+ */
+export function secretCandidates(input: string): string[] {
+  let s = input.trim();
+  const named = /^(?:export\s+)?(?:AGENTOTP|AUTHBOX)_SECRET(?:_PREVIOUS)?\s*[:=]\s*/i.exec(s);
+  const quoted = (v: string) => v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.at(-1) === v[0];
+  if (named) {
+    s = s.slice(named[0].length).trim();
+    return [quoted(s) ? s.slice(1, -1).trim() : s];
+  }
+  return quoted(s) ? [s.slice(1, -1).trim(), s] : [s];
 }
 
 /** HKDF-SHA256 推導出 32 bytes */

@@ -17,7 +17,11 @@ export const loginMsgs = defineMessages({
     firstDescB: "invite link",
     firstDescC: " from your admin and create a passkey. After that, you can sign in here. Include everything after the ",
     firstDescD: " in the link too.",
+    otherDevice: "Already set up on a computer?",
+    otherDeviceDesc: "On the computer, open Settings → Passkey → Add your phone. Scan the QR code with this phone's camera, and this phone gets its own passkey.",
+    iphoneSteps: "On iPhone, after you sign in: tap Share in Safari, then Add to Home Screen. Open it from the Home Screen and turn on notifications in Settings (iOS 16.4 or later).",
     lostPasskey: "Lost your phone or passkey? Ask your admin for a sign-in recovery link. Your accounts are kept.",
+    adminRecover: "Are you the admin? Recover with your root secret",
   },
   "zh-Hant": {
     notSignedIn: "沒有登入成功。還沒註冊的話，請先打開管理員傳給你的邀請連結建立 Passkey，之後才能從這裡登入。",
@@ -35,6 +39,10 @@ export const loginMsgs = defineMessages({
     firstDescB: "邀請連結",
     firstDescC: "，建立 Passkey 之後，以後就從這裡登入。連結裡 ",
     firstDescD: " 後面那一長串也要一起貼上。",
+    otherDevice: "已經在電腦上設定好了？",
+    otherDeviceDesc: "在電腦上打開「設定」→「Passkey」→「加入手機」，用這支手機的相機掃 QR code，手機就會有自己的 Passkey。",
+    iphoneSteps: "iPhone 登入後：點 Safari 的「分享」，選「加入主畫面」，再從主畫面打開，到「設定」開啟通知（需要 iOS 16.4 以上）。",
     lostPasskey: "手機或 Passkey 不見了？請管理員傳「復原登入連結」給你，帳號資料都還在。",
+    adminRecover: "你是管理員？用根金鑰找回",
   },
 });
