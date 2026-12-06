@@ -12,6 +12,11 @@ It is a self-hosted TOTP vault on the Cloudflare Workers free plan, with a passk
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
+> **Before you click:** the deploy page asks for one secret, `AGENTOTP_SECRET` (the root secret). Have your password
+> manager generate a password of at least 43 letters and digits with symbols turned off, save it there, and paste it
+> in ([other ways to make one](docs/deploy.md#option-1-deploy-to-cloudflare-button)). When the deploy finishes, open
+> your new site and paste the same secret once more to become its admin.
+
 [繁體中文說明](README.zh-TW.md) · [Deploy guide](docs/deploy.md) · [Threat model](THREAT_MODEL.md) · [Backup and key rotation](docs/backup.md) · [Security policy](SECURITY.md)
 
 ## What it does

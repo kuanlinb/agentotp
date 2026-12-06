@@ -11,6 +11,10 @@ agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 Agent
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kuanlinb/agentotp)
 
+> **按下去之前先準備好：** 部署頁面會問一個 secret，`AGENTOTP_SECRET`，也就是根金鑰。請用密碼管理器產生一組
+> 43 個字元以上、只有英文字母和數字的密碼（把符號關掉），存好之後貼進去（[其他產生方式（英文）](docs/deploy.md#option-1-deploy-to-cloudflare-button)）。
+> 部署完成後打開你的新網站，再貼一次同一把金鑰，就會成為管理員。
+
 [English](README.md) · [部署說明（英文）](docs/deploy.md) · [威脅模型（英文）](THREAT_MODEL.md) · [備份與換金鑰（英文）](docs/backup.md) · [資安回報](SECURITY.md)
 
 ## 功能
