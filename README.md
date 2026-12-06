@@ -130,8 +130,9 @@ The short version; [docs/deploy.md](docs/deploy.md) has the details.
    database and KV namespace, and asks for one secret, `AGENTOTP_SECRET`. The four ways to make it are listed under the
    button above.
    **Keep that secret in your password manager.**
-2. Open `https://<worker-name>.<your-subdomain>.workers.dev/`, paste the root secret on the setup page and create your
-   passkey. The secret stays in the browser; the page only sends an HMAC proof.
+2. When the build finishes, Cloudflare stays on the build log. Its last lines say **AgentOTP is deployed** and give
+   your site's address, `https://<worker-name>.<your-subdomain>.workers.dev/`. Open it, paste the root secret on the
+   setup page and create your passkey. The secret stays in the browser; the page only sends an HMAC proof.
 3. Invite other people from Settings. Connect agents from the AI connections page.
 
 From the command line instead:

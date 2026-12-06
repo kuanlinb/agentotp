@@ -111,7 +111,7 @@ curl -H "Authorization: Bearer abx_..." \
 詳細步驟在 [docs/deploy.md](docs/deploy.md)。簡單版：
 
 1. 按上面的 **Deploy to Cloudflare**。Cloudflare 會把程式碼複製到你的 GitHub 帳號、建好 D1 資料庫和 KV，然後只問一個 secret：`AGENTOTP_SECRET`。四種產生方式列在上面部署按鈕的下方。**這把根金鑰一定要另外存進密碼管理器。**
-2. 打開 `https://<Worker 名稱>.<你的子網域>.workers.dev/`，在設定頁貼上根金鑰，再建立你的 Passkey。根金鑰只在瀏覽器裡使用，送出去的只有 HMAC 證明。
+2. 建置完成後，Cloudflare 會停在建置紀錄的畫面。紀錄最後幾行寫著「AgentOTP is deployed」和你的網站網址 `https://<Worker 名稱>.<你的子網域>.workers.dev/`。打開它，在設定頁貼上根金鑰，再建立你的 Passkey。根金鑰只在瀏覽器裡使用，送出去的只有 HMAC 證明。
 3. 在「設定」邀請其他人，在「AI 連線」頁連接 agent。
 
 用指令部署：

@@ -16,6 +16,8 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
   warning four times.
 
 ### Added
+- `npm run deploy` ends with "AgentOTP is deployed", the site's address and the next step. The Deploy to Cloudflare
+  button leaves people on the build log, which used to end without saying what to do.
 - docs/deploy.md has a short "If the button's deploy fails" section for the two errors seen while testing the
   Deploy to Cloudflare button.
 - A root-secret generator page (`docs/secret/`, served by GitHub Pages) that makes the secret in the browser and sends

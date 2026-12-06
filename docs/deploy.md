@@ -39,7 +39,9 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
    - asks for `AGENTOTP_SECRET`: paste the value from step 1,
    - runs `npm run deploy`, which builds the app, deploys it (creating D1 and KV) and applies the D1 migrations.
 
-3. Open the Worker URL, `https://<worker-name>.<your-subdomain>.workers.dev/`. The setup page asks for the root
+3. When the build finishes, Cloudflare stays on the build log. Its last lines say **AgentOTP is deployed** and give
+   the Worker URL, `https://<worker-name>.<your-subdomain>.workers.dev/` (also under Workers & Pages → your Worker →
+   Visit). Open it. The setup page asks for the root
    secret. It is used in the browser to answer a one-time challenge and is never sent. Then name yourself and create
    a passkey. The URL you used is now the instance's permanent URL (passkeys are bound to it).
 

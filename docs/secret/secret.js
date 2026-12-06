@@ -19,7 +19,7 @@ const STR = {
     s2: "<b>Save it in your password manager</b> as a new item, for example \"AgentOTP root secret\". If you lose it, the codes in your vault cannot be decrypted.",
     s3: "<b>Paste it into <code>AGENTOTP_SECRET</code></b> on the Cloudflare deploy page. Not open yet? " +
       `<a href="${DEPLOY}" target="_blank" rel="noopener">Open the deploy page</a> (opens in a new tab).`,
-    s4: "<b>After the deploy</b>, open your new site and paste it once more to become its admin.",
+    s4: "<b>After the deploy</b>, the last lines of Cloudflare's build log give your site's address. Open it and paste the secret once more to become its admin.",
     own: "Prefer to make it on your own computer? ",
     ownLink: "Mac, Windows and password-manager steps",
     ownHref: "https://github.com/kuanlinb/agentotp/blob/main/docs/deploy.md#option-1-deploy-to-cloudflare-button",
@@ -43,7 +43,7 @@ const STR = {
     s2: "<b>存進你的密碼管理器</b>，新增一筆項目，例如「AgentOTP 根金鑰」。弄丟的話，保險箱裡的驗證碼就解不開了。",
     s3: "<b>貼到 Cloudflare 部署頁面的 <code>AGENTOTP_SECRET</code></b> 欄位。還沒打開部署頁面的話，" +
       `<a href="${DEPLOY}" target="_blank" rel="noopener">按這裡打開</a>（會開新分頁）。`,
-    s4: "<b>部署完成後</b>，打開你的新網站，再貼一次，就會成為管理員。",
+    s4: "<b>部署完成後</b>，Cloudflare 建置紀錄的最後幾行會寫出你的網站網址。打開它，再貼一次金鑰，就會成為管理員。",
     own: "想在自己的電腦上產生？",
     ownLink: "Mac、Windows 和密碼管理器的做法",
     ownHref: "https://github.com/kuanlinb/agentotp/blob/main/README.zh-TW.md",

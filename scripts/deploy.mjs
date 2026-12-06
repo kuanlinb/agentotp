@@ -42,6 +42,26 @@ if (dryRun) {
 // The Vite plugin reads this variable instead of wrangler.jsonc and writes dist/<name>/wrangler.json,
 // which `wrangler deploy` then picks up through .wrangler/deploy/config.json
 run(npx, ["vite", "build"], { env: { CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path } });
-run(npx, ["wrangler", "deploy", ...(dryRun ? ["--dry-run"] : [])]);
+// stdout is captured (and echoed) to find the deployed URL for the closing message
+console.log(`> ${npx} wrangler deploy${dryRun ? " --dry-run" : ""}`);
+const deployed = spawnSync(npx, ["wrangler", "deploy", ...(dryRun ? ["--dry-run"] : [])],
+  { stdio: ["inherit", "pipe", "inherit"], shell: win, cwd: ROOT, encoding: "utf8" });
+process.stdout.write(deployed.stdout || "");
+if (deployed.status !== 0) process.exit(deployed.status ?? 1);
+const url = (deployed.stdout || "").match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
 
 if (!dryRun && !overlay) d1("apply");
+
+// The Deploy to Cloudflare button leaves people on the build log, so its last lines say what to do next
+if (!dryRun && !overlay) {
+  const line = "=".repeat(72);
+  const where = url || "your Worker's URL (Workers & Pages > your Worker > Visit)";
+  console.log([
+    "", line,
+    "  AgentOTP is deployed.",
+    `  Next: open ${where}`,
+    "  New instance? Paste your root secret (AGENTOTP_SECRET) there to become its admin.",
+    `  下一步：打開 ${url || "你的 Worker 網址"}，新站要貼上根金鑰，成為管理員。`,
+    line,
+  ].join("\n"));
+}
