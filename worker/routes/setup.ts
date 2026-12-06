@@ -5,7 +5,8 @@ import type { Context } from "hono";
 import type { AppEnv } from "./session";
 import { HttpError, b64url, clientIp, now, randomBytes, randomId, reqMeta, sha256hex } from "../lib/util";
 import { audit, ipKey, rateLimit } from "../lib/core";
-import { keyring } from "../lib/keys";
+import { keyring, rootSecret } from "../lib/keys";
+import { decodeSecret } from "../../shared/keys";
 import { claimInstance, setInstance } from "../lib/config";
 import { ensureVapid } from "../lib/vapid";
 import { notifyUser } from "../lib/push";
@@ -61,13 +62,35 @@ async function mintInvite(c: Context<AppEnv>, kind: "join" | "recovery", targetU
   return `${c.env.ORIGIN}/invite#${token}`;
 }
 
+/**
+ * 根金鑰的狀態（只回報有沒有、能不能用，絕不回傳值本身）：
+ * ok = 可以用（或是只有舊的 ENC_KEYS 的舊部署）；missing = 完全沒設定；invalid = 有設定但格式不對或太短
+ */
+function rootSecretState(c: Context<AppEnv>): { state: "ok" | "missing" | "invalid"; error?: string } {
+  const root = rootSecret(c.env);
+  if (!root) return { state: c.env.ENC_KEYS ? "ok" : "missing" };
+  try {
+    decodeSecret(root);
+    return { state: "ok" };
+  } catch (e) {
+    return { state: "invalid", error: (e as { code?: string }).code ?? "root_secret_format" };
+  }
+}
+
 setup.get("/status", async (c) => {
-  const ring = await keyring(c.env);
   const admin = await hasAdmin(c);
+  let secret = rootSecretState(c);
+  // 金鑰不能用時不建金鑰環（會丟例外變成 500），直接回報狀態，讓網頁說明怎麼修。
+  // 根金鑰本身沒問題、但 AGENTOTP_SECRET_PREVIOUS 之類的舊金鑰壞掉時，金鑰環一樣建不起來
+  const ring = secret.state === "ok"
+    ? await keyring(c.env).catch((e: { code?: string }) => { secret = { state: "invalid", error: e.code ?? "root_secret_format" }; return null; })
+    : null;
   return c.json({
     needs_setup: !admin,
-    root_secret: !!ring.setupKey,
-    recover_enabled: admin && !!ring.setupKey && c.env.BREAK_GLASS !== "0",
+    root_secret: !!ring?.setupKey,
+    root_secret_state: secret.state,
+    ...(secret.error && { root_secret_error: secret.error }),
+    recover_enabled: admin && !!ring?.setupKey && c.env.BREAK_GLASS !== "0",
   });
 });
 

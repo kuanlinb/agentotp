@@ -19,7 +19,7 @@ export const addAccountMsgs = defineMessages({
     camDenied: "Camera permission is off. You can turn it on in settings, or upload a screenshot with \"Image\".",
     camFailed: "Couldn't open the camera. Tap Try again, or use the Image tab; on iPhone it lets you take a photo.",
     retryCamera: "Try again",
-    camUnsupported: "This browser can't use the camera here (for example inside LINE). Use Image and pick a screenshot, or open the site in Safari or Chrome.",
+    camUnsupported: "This browser can't use the camera here (for example in an in-app browser like Instagram or Slack). Use Image and pick a screenshot, or open the site in Safari or Chrome.",
     noQr: "No 2FA QR code found in that image",
     cantRead: "Can't read that image",
     pickImage: "Choose a screenshot with a QR code",

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Lock, MoreHorizontal, Plus, Search, Users } from "lucide-react";
+import { BellOff, Bot, CircleCheck, Copy, KeyRound, Loader2, Lock, MoreHorizontal, Plus, Search, Smartphone, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, errorMessage } from "@/lib/api";
+import { api, apiNoReauth, errorMessage, isPhoneUa } from "@/lib/api";
+import { enablePush, isIOS, isStandalone, pushSupported } from "@/lib/push";
+import { PhoneSetupDialog } from "@/components/PhoneSetup";
 import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -71,6 +73,27 @@ export function VaultPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // 「開始使用」清單和通知提醒要用的：AI 連線、收得到通知的裝置
+  const [setup, setSetup] = useState<{ connections: SetupConn[]; devices: { ua: string | null }[] } | null>(null);
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const loadSetup = useCallback(async () => {
+    try {
+      const [c, d] = await Promise.all([
+        apiNoReauth<{ connections: SetupConn[] }>("GET", "/app-api/connections"),
+        apiNoReauth<{ devices: { ua: string | null }[] }>("GET", "/app-api/push/devices"),
+      ]);
+      setSetup({ connections: c.connections, devices: d.devices });
+    } catch {
+      // 拿不到就不顯示清單和提醒
+    }
+  }, []);
+  useEffect(() => {
+    loadSetup();
+    const onVis = () => { if (!document.hidden) loadSetup(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [loadSetup]);
+
   // 每秒更新倒數；任何帳號跨過週期就重新抓
   useEffect(() => {
     const t = setInterval(() => {
@@ -96,10 +119,17 @@ export function VaultPage() {
     <>
       <PageHeader
         title={t.title}
-        subtitle={accounts?.length ? t.subtitle(accounts.length) : undefined}
+        subtitle={accounts?.length ? t.subtitle(accounts.length, touchScreen()) : undefined}
         action={<Button size="icon" className="size-11 rounded-full" onClick={() => setAdding(true)} aria-label={t.addAccount}><Plus className="size-5" /></Button>}
       />
       <div className="mb-4 space-y-3">
+        {accounts && setup && (
+          <>
+            <PushNotice accounts={accounts} connections={setup.connections} devices={setup.devices} onPhone={() => setPhoneOpen(true)} onChanged={loadSetup} />
+            <GetStarted accounts={accounts} connections={setup.connections} devices={setup.devices}
+              onAdd={() => setAdding(true)} onPhone={() => setPhoneOpen(true)} />
+          </>
+        )}
         <InstallHint dismissible />
         {invitations.map((inv) => <ShareInvitationCard key={inv.account_id} inv={inv} onDone={load} />)}
       </div>
@@ -127,8 +157,110 @@ export function VaultPage() {
         </ul>
       )}
       <AddAccountSheet open={adding} onOpenChange={setAdding} onAdded={load} />
-      <AccountSheet account={selected} onClose={() => setSelectedId(null)} onChanged={load} />
+      <AccountSheet account={selected} onClose={() => { setSelectedId(null); loadSetup(); }} onChanged={load} />
+      <PhoneSetupDialog open={phoneOpen} onOpenChange={setPhoneOpen} onAdded={loadSetup} />
     </>
+  );
+}
+
+interface SetupConn { id: string; revoked_at: number | null; expires_at: number | null; always_ask?: number | boolean }
+
+const touchScreen = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const activeConn = (c: SetupConn) => !c.revoked_at && (!c.expires_at || c.expires_at * 1000 > Date.now());
+
+/** 新使用者的三個步驟：加帳號、連 AI、設定手機。做完會自己打勾，全部完成或按關閉就不再顯示 */
+function GetStarted({ accounts, connections, devices, onAdd, onPhone }: {
+  accounts: VaultAccount[]; connections: SetupConn[]; devices: { ua: string | null }[]; onAdd: () => void; onPhone: () => void;
+}) {
+  const t = useT(vaultMsgs);
+  const { me } = useMe();
+  const { navigate } = useRouter();
+  const key = `abx_get_started_hidden:${me?.id ?? ""}`;
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
+  const onPhoneNow = isPhoneUa();
+  const steps = [
+    { done: accounts.length > 0, icon: KeyRound, title: t.step1, desc: t.step1Desc, btn: t.step1Btn, act: onAdd },
+    { done: connections.some(activeConn), icon: Bot, title: t.step2, desc: t.step2Desc, btn: t.step2Btn, act: () => navigate("/agents") },
+    {
+      // 要有一台手機或平板開了通知，AI 要碼時才找得到你
+      done: devices.some((d) => isPhoneUa(d.ua || "")), icon: Smartphone, title: t.step3,
+      desc: onPhoneNow ? t.step3DescPhone : t.step3DescDesktop, btn: onPhoneNow ? t.step3BtnPhone : t.step3BtnDesktop,
+      act: onPhoneNow ? () => navigate("/settings") : onPhone,
+    },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  if (hidden || doneCount === steps.length) return null;
+  return (
+    <section className="relative rounded-2xl border bg-card p-4 shadow-sm" aria-labelledby="get-started-title">
+      <button className="absolute right-1 top-1 flex size-11 items-center justify-center rounded-full text-muted-foreground hover:text-foreground" aria-label={t.startHide}
+        onClick={() => { setHidden(true); try { localStorage.setItem(key, "1"); } catch { /* private mode */ } }}>
+        <X className="size-4" />
+      </button>
+      <div className="flex items-baseline gap-2 pr-10">
+        <h2 id="get-started-title" className="font-semibold">{t.startTitle}</h2>
+        <span className="text-xs text-muted-foreground">{t.startProgress(doneCount, steps.length)}</span>
+      </div>
+      <p className="mt-0.5 pr-10 text-sm text-muted-foreground">{t.startDesc}</p>
+      <ol className="mt-3 divide-y">
+        {steps.map((s, i) => (
+          <li key={i} className="flex items-center gap-3 py-2.5 first:pt-1 last:pb-0">
+            {s.done
+              ? <CircleCheck className="size-6 shrink-0 text-success" aria-label={t.stepDone} />
+              : <span className="flex size-6 shrink-0 items-center justify-center rounded-full border-2 border-brass/60 text-xs font-semibold text-foreground">{i + 1}</span>}
+            <div className="min-w-0 flex-1">
+              <p className={cn("text-sm font-medium", s.done && "text-muted-foreground line-through decoration-muted-foreground/50")}>{s.title}</p>
+              {!s.done && <p className="text-xs text-muted-foreground">{s.desc}</p>}
+            </div>
+            {!s.done && <Button size="sm" variant={steps.findIndex((x) => !x.done) === i ? "default" : "outline"} className="shrink-0" onClick={s.act}>{s.btn}</Button>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** 開了「AI 取碼要先問我」卻沒有任何裝置收得到通知：一直顯示，直到開了通知為止 */
+function PushNotice({ accounts, connections, devices, onPhone, onChanged }: {
+  accounts: VaultAccount[]; connections: SetupConn[]; devices: { ua: string | null }[]; onPhone: () => void; onChanged: () => void;
+}) {
+  const t = useT(vaultMsgs);
+  const { navigate } = useRouter();
+  const [busy, setBusy] = useState(false);
+  const asking = accounts.filter((a) => a.mine && a.require_approval).length;
+  const alwaysAsk = connections.some((c) => activeConn(c) && !!c.always_ask);
+  if (devices.length > 0 || (!asking && !alwaysAsk)) return null;
+  // iPhone 要先加到主畫面才能開通知；手機以外的裝置建議加手機（審核多半在手機上做）
+  const canHere = pushSupported() && !(isIOS() && !isStandalone());
+  const turnOn = async () => {
+    setBusy(true);
+    try {
+      await enablePush();
+      toast.success(t.pushOn);
+      onChanged();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section role="status" className="flex gap-3 rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm">
+      <BellOff className="mt-0.5 size-5 shrink-0 text-warning" />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{t.pushTitle}</p>
+        <p className="mt-1">{asking ? t.pushDesc(asking) : t.pushDescConn}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {!isPhoneUa() && <Button size="sm" onClick={onPhone}><Smartphone /> {t.pushPhone}</Button>}
+          {canHere ? (
+            <Button size="sm" variant={isPhoneUa() ? "default" : "outline"} disabled={busy} onClick={turnOn}>
+              {busy && <Loader2 className="animate-spin" />} {t.pushHere}
+            </Button>
+          ) : isPhoneUa() && (
+            <Button size="sm" onClick={() => navigate("/settings")}>{t.pushSettings}</Button>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 

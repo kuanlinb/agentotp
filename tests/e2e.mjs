@@ -112,12 +112,17 @@ try {
   const status = await (await fetch(`${BASE}/auth/setup/status`)).json();
   // 本機的新部署：走首次設定（貼根金鑰 → 拿到管理員邀請）；正式環境已有管理員，用預先產生的邀請
   const rootSecret = existsSync(".dev.vars") ? readFileSync(".dev.vars", "utf8").match(/^(?:AGENTOTP|AUTHBOX)_SECRET="?([^"\n]+)/m)?.[1] : null;
+  check("setup status reports the root secret state", status.root_secret_state === "ok" && !(rootSecret && JSON.stringify(status).includes(rootSecret)), JSON.stringify(status));
   if (status.needs_setup && rootSecret && !presetInvites.length) {
     await alice.page.goto(`${BASE}/`);
     await alice.page.getByLabel("根金鑰").fill("x".repeat(43));
     await alice.page.getByRole("button", { name: "繼續" }).click();
     check("setup rejects wrong root secret", await alice.page.getByText("根金鑰不對").waitFor({ timeout: 10000 }).then(() => true, () => false));
-    await alice.page.getByLabel("根金鑰").fill(rootSecret);
+    check("wrong secret explains how to replace it before setup", await alice.page.getByText("Variables and Secrets").first().isVisible());
+    check("no 'back to sign in' while there is no admin", (await alice.page.getByRole("button", { name: "回到登入" }).count()) === 0);
+    await alice.page.screenshot({ path: `${SHOTS}/00-setup-wrong-secret.png` });
+    // 整行貼上（AGENTOTP_SECRET="..."）也要能用
+    await alice.page.getByLabel("根金鑰").fill(`AGENTOTP_SECRET="${rootSecret}"`);
     await alice.page.getByRole("button", { name: "繼續" }).click();
     await alice.page.waitForURL(/\/invite#/, { timeout: 15000 });
     check("setup with root secret leads to admin invite", true);
@@ -138,6 +143,8 @@ try {
     await register(alice, await inviteViaTestApi("admin"));
   }
   check("admin registers with passkey", await alice.page.getByText("還沒有帳號").waitFor({ timeout: 15000 }).then(() => true, () => false));
+  check("new vault shows the get-started list (account, AI, phone)", await alice.page.getByRole("heading", { name: "開始使用" }).waitFor({ timeout: 10000 }).then(() => true, () => false)
+    && await alice.page.getByText("連接你的 AI").isVisible() && await alice.page.getByText("完成 0/3").isVisible());
   await alice.page.screenshot({ path: `${SHOTS}/01-empty-vault.png` });
 
   // 邀請連結重複使用要失敗
@@ -171,6 +178,7 @@ try {
   await alice.page.locator('input[type="file"]').setInputFiles(qrFile);
   await alice.page.getByText("Dropbox").first().waitFor({ timeout: 15000 });
   check("add account from uploaded QR image", true);
+  check("get-started list ticks the first step by itself", await alice.page.getByText("完成 1/3").waitFor({ timeout: 10000 }).then(() => true, () => false));
 
   // ---------- 畫面上的碼要對 ----------
   await alice.page.waitForTimeout(500);
@@ -306,6 +314,8 @@ try {
   await alice.page.getByText("已開啟「先問我」，AI 取碼會先問你").waitFor();
   check("account sheet says turning 'Ask me first' off needs an identity check", await alice.page.getByTestId("approval-off-note").isVisible());
   await alice.page.keyboard.press("Escape");
+  check("vault keeps warning that no device gets the approval notification",
+    await alice.page.getByText("沒有裝置會收到通知").waitFor({ timeout: 10000 }).then(() => true, () => false));
   const t0 = Date.now();
   r = await api(friendToken, "/api/v1/code?query=mybank");
   check("approval-required -> 202 pending after ~20s wait", r.status === 202 && r.body.status === "pending_approval", `${r.status} ${Math.round((Date.now() - t0) / 1000)}s`);
@@ -639,6 +649,52 @@ try {
     check("cannot delete the last passkey", (await inPage(alice.page, "DELETE", `/app-api/passkeys/${pk[0].cred_id}`)).status === 400);
     // 原本那把已經移除：之後的測試改用留下來的第二把 Passkey（所在的虛擬裝置）
     alice.authenticatorId = second;
+  }
+
+  // ---------- 加入手機：電腦上顯示一次性 QR code，手機打開後建立自己的 Passkey ----------
+  {
+    const noSession = await fetch(`${BASE}/auth/device-link`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: "{}" });
+    check("add-device link needs a signed-in user", noSession.status === 401, String(noSession.status));
+    const bogus = await fetch(`${BASE}/auth/device-link/check`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ token: "not-a-real-token" }) });
+    check("unknown add-device token is rejected", bogus.status === 400 && (await bogus.json()).error === "invalid_device_link");
+    const before = (await inPage(alice.page, "GET", "/app-api/passkeys")).body.passkeys.length;
+    await alice.page.goto(`${BASE}/settings`);
+    await alice.page.getByRole("button", { name: "加入手機" }).click();
+    const dlg = alice.page.getByRole("dialog");
+    await dlg.getByRole("img", { name: "加入手機用的 QR code" }).waitFor({ timeout: 20000 });
+    const link = (await dlg.locator("code").textContent()).trim();
+    check("phone setup shows a one-time QR code link", /\/add-device#[A-Za-z0-9_-]{32}$/.test(link), link);
+    await alice.page.screenshot({ path: `${SHOTS}/16-add-phone-qr.png` });
+    const phone = await newUser(browser, "Alice-new-phone");
+    await phone.page.goto(link);
+    await phone.page.getByRole("heading", { name: "加入這台裝置" }).waitFor({ timeout: 15000 });
+    check("phone sees whose account it joins", await phone.page.getByText("Alice 的帳號").isVisible());
+    await phone.page.getByRole("button", { name: "在這台裝置建立 Passkey" }).click();
+    await phone.page.getByRole("heading", { name: "這台裝置加好了" }).waitFor({ timeout: 15000 });
+    await phone.page.screenshot({ path: `${SHOTS}/17-add-phone-done.png` });
+    const pme = await inPage(phone.page, "GET", "/auth/me");
+    check("the phone is signed in as the same user", pme.body?.user?.display_name === "Alice", JSON.stringify(pme.body));
+    check("the phone link is gone from the address bar", !(await phone.page.evaluate(() => location.hash)));
+    check("the computer sees the phone was added", await dlg.getByRole("heading", { name: "手機加好了" }).waitFor({ timeout: 15000 }).then(() => true, () => false));
+    check("the user now has one more passkey", (await inPage(alice.page, "GET", "/app-api/passkeys")).body.passkeys.length === before + 1);
+    await dlg.getByRole("button", { name: "完成" }).click();
+    const again = await newUser(browser, "Alice-third");
+    await again.page.goto(link);
+    check("an add-device link works only once", await again.page.getByRole("heading", { name: "無法使用這個連結" }).waitFor({ timeout: 10000 }).then(() => true, () => false));
+    await again.ctx.close();
+    // 關掉視窗就作廢：開了再關，連結不能用
+    await alice.page.getByRole("button", { name: "加入手機" }).click();
+    await dlg.getByRole("img", { name: "加入手機用的 QR code" }).waitFor({ timeout: 20000 });
+    const link2 = (await dlg.locator("code").textContent()).trim();
+    await alice.page.keyboard.press("Escape");
+    await alice.page.waitForTimeout(500);
+    const after = await fetch(`${BASE}/auth/device-link/check`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ token: link2.split("#")[1] }) });
+    check("closing the QR code cancels the unused link", after.status === 400, String(after.status));
+    // 手機那把 Passkey 移除，後面的測試照舊只有一把
+    const extra = (await inPage(alice.page, "GET", "/app-api/passkeys")).body.passkeys.at(-1);
+    await sudoInPage(alice.page);
+    await inPage(alice.page, "DELETE", `/app-api/passkeys/${extra.cred_id}`);
+    await phone.ctx.close();
   }
 
   // ---------- 登出再用 Passkey 登入（無狀態 challenge）----------

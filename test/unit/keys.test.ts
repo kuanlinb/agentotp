@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createHash, createHmac, hkdfSync } from "node:crypto";
-import { decodeSecret, deriveBytes, setupProof } from "../../shared/keys";
+import { decodeSecret, deriveBytes, secretCandidates, setupProof } from "../../shared/keys";
+// @ts-expect-error 純 JS 腳本，沒有型別
+import { decodeSecret as nodeDecode, decryptRow, keyringFromSecrets } from "../../scripts/offline-decrypt.mjs";
 import { keyring } from "../../worker/lib/keys";
 import { decryptSecret, encryptSecret } from "../../worker/lib/crypto";
 import type { Env } from "../../worker/env";
@@ -39,6 +41,75 @@ describe("root secret", () => {
       }
     }
     expect(() => decodeSecret("A".repeat(42))).toThrow(/too short/);
+  });
+  it("keeps every form accepted before the UTF-8 fallback at exactly the same bytes", () => {
+    // 以前的規則（這次修改前的 decodeSecret），用來確認既有部署推出的金鑰沒變
+    const before = (input: string) => {
+      const s = input.trim();
+      if (/^[0-9a-f]+$/i.test(s) && s.length % 2 === 0 && s.length >= 64) return Buffer.from(s, "hex");
+      const b64 = s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");
+      if (!/^[A-Za-z0-9+/]+=*$/.test(b64)) return null;
+      const b = Buffer.from(b64, "base64");
+      return b.length >= 32 ? b : null;
+    };
+    const raw = Buffer.from(Array.from({ length: 48 }, (_, i) => (i * 37 + 11) & 255));
+    const inputs = [
+      raw.toString("hex"), raw.toString("hex").toUpperCase(), raw.toString("base64"), raw.toString("base64url"),
+      raw.subarray(0, 32).toString("base64"), raw.subarray(0, 32).toString("base64url"), ` ${ROOT}\n`, `${ROOT.slice(0, 20)} ${ROOT.slice(20)}`,
+      "a".repeat(63), "f".repeat(64), "Z".repeat(44) + "==",
+    ];
+    for (const s of inputs) {
+      const old = before(s);
+      expect(old, s).not.toBeNull();
+      expect(Buffer.from(decodeSecret(s)).equals(old!), s).toBe(true);
+      expect(nodeDecode(s).equals(old!), s).toBe(true);
+    }
+  });
+  it("accepts a 43+ character password with symbols as its UTF-8 bytes, same as the Node scripts", () => {
+    const pw = "x7#Kp!2v@Lq9$Wm4^Rt8&Zn1*Bc6(Hd3)Fg5-Jk0+Ys";
+    expect(pw.length).toBe(43);
+    const ours = Buffer.from(decodeSecret(pw));
+    expect(ours.equals(Buffer.from(pw, "utf8"))).toBe(true);
+    expect(nodeDecode(pw).equals(ours)).toBe(true);
+    expect(Buffer.from(decodeSecret(`  ${pw}\n`)).equals(ours)).toBe(true);
+    // 43 個字元剛好可以；42 個不行
+    expect(Buffer.from(decodeSecret("!".repeat(43))).equals(Buffer.from("!".repeat(43)))).toBe(true);
+    expect(() => decodeSecret("!".repeat(42))).toThrow(/too short/);
+    expect(() => nodeDecode("!".repeat(42))).toThrow();
+    // 用空白隔開的英文單字：當成 base64 太短，就改用 UTF-8
+    const phrase = "correct horse battery staple orange piano";
+    expect(phrase.length).toBeLessThan(43);
+    expect(() => decodeSecret(phrase)).toThrow(/too short/);
+    const longer = `${phrase} river`;
+    expect(Buffer.from(decodeSecret(longer)).equals(Buffer.from(longer))).toBe(true);
+    expect(nodeDecode(longer).equals(Buffer.from(longer))).toBe(true);
+  });
+  it("Node script and Worker agree on many random inputs", () => {
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_=!@#$%^&*() .,é漢";
+    let seed = 7;
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (let k = 0; k < 2000; k++) {
+      const s = Array.from({ length: 30 + rnd(70) }, () => chars[rnd(chars.length)]).join("");
+      let ours: Buffer | null = null;
+      try { ours = Buffer.from(decodeSecret(s)); } catch { /* 太短 */ }
+      let node: Buffer | null = null;
+      try { node = nodeDecode(s); } catch { /* 太短 */ }
+      expect(ours === null ? null : ours.toString("hex"), s).toBe(node === null ? null : node.toString("hex"));
+    }
+  });
+  it("the offline script derives the same data key from a symbol password as the Worker", async () => {
+    const pw = "Tr0ub4dor&3-and-more-symbols!-to-reach-43-chars";
+    const old = await encryptSecret(env({ AGENTOTP_SECRET: pw }), "a", "u", "SYM");
+    const keys = keyringFromSecrets({ AGENTOTP_SECRET: pw });
+    expect(await decryptRow(keys, { id: "a", owner_id: "u", ...old })).toBe("SYM");
+  });
+  it("pasted setting lines are reduced to the value", () => {
+    expect(secretCandidates(`AGENTOTP_SECRET="${ROOT}"`)).toEqual([ROOT]);
+    expect(secretCandidates(`export AGENTOTP_SECRET='${ROOT}'\n`)).toEqual([ROOT]);
+    expect(secretCandidates(`AGENTOTP_SECRET = ${ROOT}`)).toEqual([ROOT]);
+    expect(secretCandidates(`  ${ROOT}  `)).toEqual([ROOT]);
+    // 只有值被引號包住：先試去掉引號，再試原樣（Cloudflare 裡存的可能真的含引號）
+    expect(secretCandidates(`"${ROOT}"`)).toEqual([ROOT, `"${ROOT}"`]);
   });
   it("setup proof is HMAC of the nonce with the derived key", async () => {
     const key = Buffer.from(hkdfSync("sha256", Buffer.from(ROOT, "base64url"), "authbox/v1", "setup-proof", 32));

@@ -6,15 +6,15 @@ import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { APP_NAME } from "@shared/brand";
 import { refreshPushSubscription } from "@/lib/push";
-import { LoginPage } from "@/pages/Login";
-import { InvitePage } from "@/pages/Invite";
+import { Brand, LoginPage } from "@/pages/Login";
+import { AddDevicePage, InvitePage } from "@/pages/Invite";
 import { VaultPage } from "@/pages/Vault";
 import { AgentsPage } from "@/pages/Agents";
 import { ActivityPage } from "@/pages/Activity";
 import { SettingsPage } from "@/pages/Settings";
 import { ApprovePage } from "@/pages/Approve";
 import { ConnectPage } from "@/pages/Connect";
-import { RootKeyPage } from "@/pages/RootKey";
+import { RootKeyPage, RootSecretProblemPage, type SetupStatus } from "@/pages/RootKey";
 import { PendingApprovals } from "@/components/PendingApprovals";
 import { useLocale, useT } from "@/i18n";
 import { appMsgs } from "@/i18n/app";
@@ -41,7 +41,7 @@ export function App() {
   const t = useT(appMsgs);
   const { locale } = useLocale();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const [needsSetup, setNeedsSetup] = useState(false);
+  const [status, setStatus] = useState<SetupStatus | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -49,17 +49,29 @@ export function App() {
       setMe(r.user);
     } catch {
       // 網路錯誤或太頻繁：保留原本的狀態，不要當成被登出（第一次載入才顯示登入頁）
+      // 根金鑰沒設定（503）或不能用（500）時也會到這裡，下面的設定狀態會說明怎麼修
       setMe((prev) => (prev === undefined ? null : prev));
     }
   }, []);
 
+  const [statusTried, setStatusTried] = useState(false);
+  const loadStatus = useCallback(async () => {
+    const s = await api<SetupStatus>("GET", "/auth/setup/status").catch(() => null);
+    if (s) setStatus(s);
+    setStatusTried(true);
+    return s;
+  }, []);
+  const recheckSecret = useCallback(async () => {
+    const s = await loadStatus();
+    if (s?.root_secret_state === "ok") await refresh();
+    return s;
+  }, [loadStatus, refresh]);
+
   useEffect(() => { refresh(); }, [refresh]);
-  // 還沒有管理員的新部署：登入頁改成首次設定
-  useEffect(() => {
-    if (me !== null) return;
-    api<{ needs_setup: boolean; root_secret: boolean }>("GET", "/auth/setup/status")
-      .then((s) => setNeedsSetup(s.needs_setup && s.root_secret)).catch(() => {});
-  }, [me]);
+  // 沒登入時看網站的設定狀態：還沒有管理員就改成首次設定，根金鑰有問題就說明怎麼修
+  useEffect(() => { if (me === null) loadStatus(); }, [me, loadStatus]);
+  const secretBroken = status?.root_secret_state === "missing" || status?.root_secret_state === "invalid";
+  const needsSetup = !!status && status.needs_setup && status.root_secret;
   useEffect(() => { if (me) refreshPushSubscription().catch(() => {}); }, [me]);
   // 讓伺服器知道要用哪種語言送推播
   useEffect(() => {
@@ -73,16 +85,18 @@ export function App() {
     return () => navigator.serviceWorker?.removeEventListener("message", onMsg);
   }, [navigate]);
 
-  if (path === "/setup" || path === "/recover") {
-    return <Shell><RootKeyPage mode={path === "/setup" ? "setup" : "recover"} /><Toaster position="top-center" /></Shell>;
+  if ((path === "/setup" || path === "/recover") && !secretBroken) {
+    return <Shell><RootKeyPage mode={path === "/setup" ? "setup" : "recover"} /><AppToaster /></Shell>;
   }
-  if (path === "/invite") return <Shell><InvitePage onDone={refresh} /><Toaster position="top-center" /></Shell>;
+  if (path === "/invite") return <Shell><InvitePage onDone={refresh} /><AppToaster /></Shell>;
+  if (path === "/add-device") return <Shell><AddDevicePage onDone={refresh} /><AppToaster /></Shell>;
 
-  if (me === undefined) {
+  if (me === undefined || (me === null && !statusTried)) {
     return <div className="flex min-h-dvh items-center justify-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
   }
-  if (!me && needsSetup) return <Shell><RootKeyPage mode="setup" /><Toaster position="top-center" /></Shell>;
-  if (!me) return <Shell><LoginPage onDone={refresh} /><Toaster position="top-center" /></Shell>;
+  if (!me && status && secretBroken) return <Shell><RootSecretProblemPage status={status} onRecheck={recheckSecret} /><AppToaster /></Shell>;
+  if (!me && needsSetup) return <Shell><RootKeyPage mode="setup" /><AppToaster /></Shell>;
+  if (!me) return <Shell><LoginPage onDone={refresh} recoverEnabled={!!status?.recover_enabled} /><AppToaster /></Shell>;
 
   let page;
   if (path.startsWith("/approve/")) page = <ApprovePage id={path.split("/")[2]} />;
@@ -102,7 +116,7 @@ export function App() {
         {showTabs && (
           <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:inset-y-0 lg:left-0 lg:right-auto lg:w-60 lg:border-r lg:border-t-0 lg:bg-card lg:pb-0 lg:backdrop-blur-none">
             <div className="hidden items-center gap-3 px-6 pb-6 pt-8 lg:flex">
-              <img src="/icon-192.png" alt="" className="size-9 rounded-[24%]" />
+              <Brand size={36} />
               <span className="font-display text-xl font-bold">{APP_NAME}</span>
             </div>
             <div className="mx-auto grid max-w-2xl grid-cols-4 lg:mx-0 lg:flex lg:flex-col lg:gap-1 lg:px-3">
@@ -127,7 +141,7 @@ export function App() {
             </div>
           </nav>
         )}
-        <Toaster position="top-center" />
+        <AppToaster />
       </Shell>
     </MeCtx.Provider>
   );
@@ -135,6 +149,21 @@ export function App() {
 
 function Shell({ children }: { children: React.ReactNode }) {
   return <div className="min-h-dvh bg-background">{children}</div>;
+}
+
+/** 電腦：右下角，不蓋住頁面標題；手機：上方中間，在瀏海和狀態列下面。一律淺色 */
+function AppToaster() {
+  const [wide, setWide] = useState(() => typeof matchMedia === "function" && matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const mq = matchMedia("(min-width: 1024px)");
+    const on = () => setWide(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return (
+    <Toaster theme="light" position={wide ? "bottom-right" : "top-center"}
+      offset={wide ? 24 : undefined} mobileOffset={{ top: "max(env(safe-area-inset-top), 12px)" }} />
+  );
 }
 
 export function PageHeader({ title, subtitle, action }: { title: string; subtitle?: string; action?: React.ReactNode }) {

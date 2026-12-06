@@ -55,6 +55,13 @@ export async function registerWithInvite(token: string, displayName: string, pas
   await raw("POST", "/auth/register/verify", { challengeId, response, passkey_name: passkeyName });
 }
 
+/** 用「加一台裝置」的一次性連結，在這台裝置建立 Passkey（成功後這台就登入了） */
+export async function registerWithDeviceLink(token: string, passkeyName: string) {
+  const { challengeId, options } = await raw<{ challengeId: string; options: any }>("POST", "/auth/device-link/options", { token });
+  const response = await startRegistration({ optionsJSON: options });
+  await raw("POST", "/auth/device-link/verify", { challengeId, response, passkey_name: passkeyName });
+}
+
 export async function addPasskey(passkeyName: string) {
   const { challengeId, options } = await api<{ challengeId: string; options: any }>("POST", "/auth/passkey/options");
   const response = await startRegistration({ optionsJSON: options });
@@ -76,10 +83,17 @@ export function errorMessage(e: unknown): string {
     return codeMessage(e.code, e.message, e.params);
   }
   const err = e as Error & { code?: string };
-  if (typeof err?.code === "string") return codeMessage(err.code, err.message);
-  if (err?.name === "NotAllowedError") return t.passkeyCanceled;
+  // 先看瀏覽器的錯誤名稱：SimpleWebAuthn 的錯誤也帶字串 code（例如 ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY），
+  // 先查 code 的話會直接顯示瀏覽器的英文訊息
+  if (err?.name === "NotAllowedError" || err?.name === "AbortError") return t.passkeyCanceled;
   if (err?.name === "InvalidStateError") return t.passkeyExists;
+  if (typeof err?.code === "string") return codeMessage(err.code, err.message);
   return err?.message || t.genericError;
+}
+
+/** 手機或平板（裝置清單、推播裝置的 user agent 也能用） */
+export function isPhoneUa(ua: string = navigator.userAgent): boolean {
+  return /iPhone|iPad|iPod|Android/.test(ua) || (typeof navigator !== "undefined" && ua === navigator.userAgent && /Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
 /** 依裝置猜一個 Passkey 名稱 */

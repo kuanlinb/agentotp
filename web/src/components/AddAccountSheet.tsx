@@ -67,7 +67,7 @@ export function AddAccountSheet({ open, onOpenChange, onAdded }: { open: boolean
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="max-h-[92dvh] overflow-y-auto rounded-t-3xl pb-[max(env(safe-area-inset-bottom),1.5rem)] sm:inset-x-0 sm:bottom-4 sm:mx-auto sm:w-full sm:max-w-xl sm:rounded-3xl sm:border sm:h-[min(44rem,88dvh)]">
+      <SheetContent side="bottom" className="max-h-[92dvh] overflow-y-auto rounded-t-3xl pb-[max(env(safe-area-inset-bottom),1.5rem)] sm:inset-x-0 sm:bottom-4 sm:mx-auto sm:w-full sm:max-w-xl sm:h-auto sm:max-h-[88dvh] sm:rounded-3xl sm:border">
         <SheetHeader>
           <SheetTitle>{t.title}</SheetTitle>
           <SheetDescription>{touch ? t.desc : t.descDesktop}</SheetDescription>

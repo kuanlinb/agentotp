@@ -7,8 +7,8 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import type { Context } from "hono";
 import type { AppEnv } from "./session";
 import { clearSessionCookie, createSession, loadSession, requireSudo, requireUser } from "./session";
-import { HttpError, clientIp, now, randomId, reqMeta, sha256hex, timingSafeEqual } from "../lib/util";
-import { audit, ipKey, rateLimit } from "../lib/core";
+import { HttpError, b64url, clientIp, now, randomBytes, randomId, reqMeta, sha256hex, timingSafeEqual } from "../lib/util";
+import { audit, dailyCounter, ipKey, rateLimit } from "../lib/core";
 import { notifyUser } from "../lib/push";
 import { keyring } from "../lib/keys";
 import { passkeyName } from "../../shared/aaguid";
@@ -285,5 +285,94 @@ auth.post("/passkey/verify", requireUser, async (c) => {
     v.registrationInfo.credentialDeviceType, v.registrationInfo.credentialBackedUp ? 1 : 0,
     passkeyName(body.passkey_name, v.registrationInfo.aaguid), now()).run();
   await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "passkey.add", outcome: "ok", ...reqMeta(c.req.raw) });
+  return c.json({ ok: true });
+});
+
+// ---- 加一台自己的裝置（例如在電腦上設定好，要加手機）----
+// 已登入、5 分鐘內確認過身分的人產生一次性連結（電腦上顯示成 QR code），手機打開後在手機上建立 Passkey，
+// 加到同一個使用者。連結 10 分鐘內有效、只能用一次、同時只會有一個；token 只存雜湊，放在網址 # 後面不會進伺服器紀錄。
+
+const DEVICE_LINK_TTL = 600;
+const badDeviceLink = () => new HttpError(400, "This add-device link is invalid, used or expired", "invalid_device_link");
+
+auth.post("/device-link", requireUser, async (c) => {
+  requireSudo(c);
+  const user = c.get("user");
+  if (!(await dailyCounter(c.env, `devlink:${user.id}`, 20))) throw new HttpError(429, "Daily limit for add-device links reached", "device_link_limit");
+  const token = b64url(randomBytes(24));
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM challenges WHERE purpose = 'device-link' AND user_id = ?`).bind(user.id),
+    c.env.DB.prepare(`INSERT INTO challenges (id, purpose, user_id, challenge, data, expires_at) VALUES (?, 'device-link', ?, '', NULL, ?)`)
+      .bind(await sha256hex(token), user.id, now() + DEVICE_LINK_TTL),
+  ]);
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "invite.create", outcome: "ok", ...reqMeta(c.req.raw), detail: { kind: "device" } });
+  return c.json({ url: `${c.env.ORIGIN}/add-device#${token}`, expires_in: DEVICE_LINK_TTL });
+});
+
+/** 關掉 QR code 視窗時，把還沒用的連結作廢 */
+auth.post("/device-link/cancel", requireUser, async (c) => {
+  await c.env.DB.prepare(`DELETE FROM challenges WHERE purpose = 'device-link' AND user_id = ?`).bind(c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+async function findDeviceLink(c: Context<AppEnv>, token: unknown) {
+  const id = await sha256hex(String(token || ""));
+  const row = await c.env.DB.prepare(
+    `SELECT ch.user_id, ch.expires_at, u.display_name, u.disabled_at FROM challenges ch JOIN users u ON u.id = ch.user_id
+      WHERE ch.id = ? AND ch.purpose = 'device-link'`,
+  ).bind(id).first<{ user_id: string; expires_at: number; display_name: string; disabled_at: number | null }>();
+  if (!row || row.expires_at < now() || row.disabled_at) {
+    // 失敗才寫 D1 計數（token 有 192 bits 猜不到，這只是擋亂打）
+    await rateLimit(c.env, undefined, `devlinkfail:${ipKey(clientIp(c.req.raw))}`, 10, true);
+    throw badDeviceLink();
+  }
+  return { id, ...row };
+}
+
+auth.post("/device-link/check", async (c) => {
+  const { token } = await c.req.json<{ token?: string }>().catch(() => ({ token: "" }));
+  const link = await findDeviceLink(c, token);
+  return c.json({ display_name: link.display_name, expires_at: link.expires_at });
+});
+
+auth.post("/device-link/options", async (c) => {
+  const { token } = await c.req.json<{ token?: string }>().catch(() => ({ token: "" }));
+  const link = await findDeviceLink(c, token);
+  const { results } = await c.env.DB.prepare(`SELECT cred_id, transports FROM passkeys WHERE user_id = ?`).bind(link.user_id).all<{ cred_id: string; transports: string | null }>();
+  const options = await generateRegistrationOptions({
+    rpName: c.env.RP_NAME, rpID: c.env.RP_ID, userName: link.display_name, userDisplayName: link.display_name,
+    userID: new TextEncoder().encode(link.user_id), attestationType: "none",
+    excludeCredentials: results.map((r) => ({ id: r.cred_id, transports: r.transports ? JSON.parse(r.transports) : undefined })),
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
+  });
+  const challengeId = await saveChallenge(c, "devreg", options.challenge, link.user_id, { linkId: link.id });
+  return c.json({ challengeId, options });
+});
+
+auth.post("/device-link/verify", async (c) => {
+  const body = await c.req.json<{ challengeId: string; response: any; passkey_name?: string }>();
+  const ch = await takeChallenge(c, body.challengeId, "devreg");
+  const v = await verifyRegistrationResponse({
+    response: body.response, expectedChallenge: ch.challenge, expectedOrigin: c.env.ORIGIN, expectedRPID: c.env.RP_ID,
+    requireUserVerification: true,
+  }).catch(() => null);
+  if (!v?.verified) throw new HttpError(400, "Passkey verification failed", "verification_failed");
+  // 用掉連結：只有一個請求刪得到它；再確認使用者沒有在這中間被停用
+  const used = await c.env.DB.prepare(
+    `DELETE FROM challenges WHERE id = ? AND purpose = 'device-link' AND user_id = ? AND expires_at >= ? RETURNING user_id`,
+  ).bind(String(ch.data?.linkId || ""), ch.userId, now()).first<{ user_id: string }>();
+  if (!used) throw badDeviceLink();
+  const userId = used.user_id;
+  const u = await c.env.DB.prepare(`SELECT disabled_at FROM users WHERE id = ?`).bind(userId).first<{ disabled_at: number | null }>();
+  if (!u || u.disabled_at) throw badDeviceLink();
+  const cred = v.registrationInfo.credential;
+  await c.env.DB.prepare(
+    `INSERT INTO passkeys (cred_id, user_id, public_key, counter, transports, device_type, backed_up, name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(cred.id, userId, isoBase64URL.fromBuffer(cred.publicKey), cred.counter, JSON.stringify(cred.transports ?? []),
+    v.registrationInfo.credentialDeviceType, v.registrationInfo.credentialBackedUp ? 1 : 0,
+    passkeyName(body.passkey_name, v.registrationInfo.aaguid), now()).run();
+  await audit(c.env, { actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: "passkey.add", outcome: "ok", ...reqMeta(c.req.raw), detail: { via: "device_link" } });
+  await createSession(c, userId, cred.id);
   return c.json({ ok: true });
 });
