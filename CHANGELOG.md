@@ -12,8 +12,12 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 ### Changed
 - The deploy page, READMEs and `docs/deploy.md` suggest a password-manager password as the root secret and give a
   Windows PowerShell command next to `openssl`.
+- `vite.config.ts` no longer uses `__dirname`, so builds (including Cloudflare's) stop printing Vite's config-loader
+  warning four times.
 
 ### Added
+- docs/deploy.md has a short "If the button's deploy fails" section for the two errors seen while testing the
+  Deploy to Cloudflare button.
 - A root-secret generator page (`docs/secret/`, served by GitHub Pages) that makes the secret in the browser and sends
   nothing. It picks English or Traditional Chinese from the browser, and an English / 中文 button switches between
   them (`?lang=en` or `?lang=zh` in the link also works). Right under the deploy button, the READMEs now list four ways to make the secret: that page, a Mac

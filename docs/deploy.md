@@ -46,6 +46,17 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 4. Install the app: on iPhone, Safari → Share → Add to Home Screen, then turn on notifications in Settings inside
    the app. On desktop, the browser's install button.
 
+### If the button's deploy fails
+
+- **"Cloudflare could not create the Git repository"**: usually a repository with that name already exists in your
+  GitHub account, for example because you forked AgentOTP. Change the repository name at the top of the setup page
+  and try again.
+- **The build log ends with "D1 binding 'DB' references database '…' which was not found"**: the setup page handed
+  the build a database that does not exist. We have seen this after retrying on the same page following an error.
+  Close the tab and start again from the Deploy button, so Cloudflare creates a fresh database. Then delete what the
+  failed try left behind: its Worker (Workers & Pages), its KV namespace (Storage & databases → KV) and the
+  repository it created.
+
 ## Option 2: command line
 
 ```bash

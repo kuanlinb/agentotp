@@ -3,7 +3,10 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { VitePWA } from "vite-plugin-pwa";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// 不用 __dirname：Vite 之後的設定檔載入方式不支援，Cloudflare 建置時會印出一堆警告
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
   plugins: [
@@ -22,6 +25,6 @@ export default defineConfig({
   ],
   root: ".",
   publicDir: "web/public",
-  resolve: { alias: { "@": path.resolve(__dirname, "web/src"), "@shared": path.resolve(__dirname, "shared") } },
+  resolve: { alias: { "@": here("./web/src"), "@shared": here("./shared") } },
   build: { outDir: "dist" },
 });
