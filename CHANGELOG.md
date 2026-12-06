@@ -15,7 +15,8 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ### Added
 - A root-secret generator page (`docs/secret/`, served by GitHub Pages) that makes the secret in the browser and sends
-  nothing. Right under the deploy button, the READMEs now list four ways to make the secret: that page, a Mac
+  nothing. It picks English or Traditional Chinese from the browser, and an English / 中文 button switches between
+  them (`?lang=en` or `?lang=zh` in the link also works). Right under the deploy button, the READMEs now list four ways to make the secret: that page, a Mac
   Terminal command, a Windows PowerShell command, or a password manager, each with step-by-step instructions.
 - After you allow a request, the message now says that an AI still waiting gets the code right away; before, it
   said the AI would only get it on its next call.

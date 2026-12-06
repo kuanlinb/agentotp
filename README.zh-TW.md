@@ -19,7 +19,7 @@ agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 Agent
 
 選一種就好，每一種都會產生 32 個隨機 bytes。產生之後，先存進密碼管理器的新項目，再貼到部署頁面的 `AGENTOTP_SECRET` 欄位。
 
-1. **用瀏覽器（最簡單）：** 打開[產生器網頁](https://kuanlinb.github.io/agentotp/secret/)，按「複製」。金鑰在你的瀏覽器裡產生，網頁不會傳送任何資料（[原始碼](docs/secret/)）。
+1. **用瀏覽器（最簡單）：** 打開[產生器網頁](https://kuanlinb.github.io/agentotp/secret/?lang=zh)，按「複製」。金鑰在你的瀏覽器裡產生，網頁不會傳送任何資料（[原始碼](docs/secret/)）。
 2. **在 Mac 上：** 按 <kbd>Cmd</kbd>+<kbd>空白鍵</kbd>，輸入 `Terminal`（終端機），按 <kbd>Return</kbd>。貼上下面這一行，再按 <kbd>Return</kbd>。
    畫面上不會顯示任何東西，金鑰已經在剪貼簿裡了。
 
