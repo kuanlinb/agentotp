@@ -153,17 +153,17 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
 - **Deploy button:** your repository is a clone, not a fork, so GitHub has no "Sync fork" for it. Open it on GitHub →
   **Actions** → **Update AgentOTP** → **Run workflow** (keep `latest`, or type a release tag such as `v2.3.0`). The
   workflow replaces the code with that release, keeps your Worker name, vars and database ids in `wrangler.jsonc`,
-  removes the upstream project's Dependabot config, and pushes to `main`. Workers Builds then redeploys, and
-  `npm run deploy` applies new migrations first. It refuses to install an older version. If your copy was made before
-  this workflow existed, add it once: create `.github/workflows/update.yml` in your repository with the contents of
-  [ours](../.github/workflows/update.yml).
+  removes the Dependabot config that copies made before 2.3.0 got from AgentOTP, and pushes to `main`. Workers
+  Builds then redeploys, and `npm run deploy` applies new migrations first. It refuses to install an older version.
+  If your copy was made before this workflow existed, add it once: create `.github/workflows/update.yml` in your
+  repository with the contents of [ours](../.github/workflows/update.yml).
 - **GitLab, or without GitHub Actions:** in a clone of your repository, run
   `node scripts/update-from-upstream.mjs --ref latest`, then commit and push to `main`. It does what the workflow
   does.
 - **Your own fork:** Sync fork → Update branch on GitHub.
 - **New versions:** click **Watch → Custom → Releases** on [kuanlinb/agentotp](https://github.com/kuanlinb/agentotp)
-  to get an email for each release. Your copy may also receive Dependabot pull requests copied from the upstream
-  project; close them and update with the workflow instead.
+  to get an email for each release. If GitHub opens Dependabot pull requests in your copy, close them and update
+  with the workflow instead: merging one deploys straight to your site.
 - **Command line:** `git pull`, `npm ci`, `npm run deploy` (or `node scripts/deploy.mjs --migrate` with an overlay).
 - Read [CHANGELOG.md](../CHANGELOG.md) first. Migrations are additive, so the previous code keeps working with the new
   schema and `npx wrangler rollback` is safe.

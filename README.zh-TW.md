@@ -67,9 +67,7 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 
 **之後要更新：** Cloudflare 幫你建的 repo 是複製的，不是 fork，所以 GitHub 上沒有「Sync fork」可以按。請到你那份 repo →
 **Actions** → **Update AgentOTP** → **Run workflow**，Cloudflare 會自動重新部署。想在有新版時收到通知，到本專案按
-**Watch → Custom → Releases**。細節見 [docs/deploy.md](docs/deploy.md#updating)。你的 repo 也可能收到 Dependabot 的 PR，
-因為它連 AgentOTP 自己的 Dependabot 設定一起複製過去了。請直接關掉，不要 merge（merge 會直接部署到你的網站）。
-第一次執行 **Update AgentOTP** 就會把那份設定移除。
+**Watch → Custom → Releases**。細節見 [docs/deploy.md](docs/deploy.md#updating)。
 
 ### Cloudflare 頁面的欄位
 

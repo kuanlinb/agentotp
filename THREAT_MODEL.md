@@ -72,7 +72,8 @@ copy means losing all of them to the attacker.
     their client id and `abx_` tokens are not affected. Set `DCR_DAILY_LIMIT` to change the limit, or to `0` to turn
     dynamic registration off.
 - **Side channels in the Workers runtime** and bugs in dependencies (`@simplewebauthn/server`,
-  `@cloudflare/workers-oauth-provider`, Hono). Dependabot and CodeQL run on the repository.
+  `@cloudflare/workers-oauth-provider`, Hono). Dependabot security alerts and CodeQL run on the repository; the maintainer reviews and commits dependency
+  updates by hand.
 
 ## Reporting
 

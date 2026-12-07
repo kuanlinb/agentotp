@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-07
+
 A round of first-time-user fixes: deploying, the first sign-in, adding a phone, connecting an AI and approving it.
 
 ### Added
@@ -43,8 +45,11 @@ A round of first-time-user fixes: deploying, the first sign-in, adding a phone, 
 - `npm run deploy` hides the expected migration error on a first deploy and skips a second `vite build` on
   Cloudflare's build servers.
 - CI and CodeQL run only in kuanlinb/agentotp, not in copies, so copies don't spend Actions minutes on them.
-- The first Update AgentOTP run removes the copied Dependabot config even when there is no new version, so copies
-  stop getting Dependabot pull requests (merging one would deploy straight to the site).
+- Dependabot no longer opens pull requests: the project's Dependabot config is gone, so copies made by the Deploy
+  button don't get it either, and the first Update AgentOTP run removes it from older copies even when there is no
+  new version (merging one of those pull requests would deploy straight to the site). Security alerts stay on, and
+  dependency updates are committed by hand.
+- Updated Hono 4.13.23, zxing-wasm 3.1.8, Radix UI 1.8.3, axe-core 4.14.1 and the two fonts.
 - The setup steps no longer say to open the site on your phone first: set it up where you have the root secret,
   then add the phone from Settings with a QR code.
 - `vite.config.ts` no longer uses `__dirname`, so builds stop printing Vite's config-loader warning four times.
@@ -194,5 +199,6 @@ Prepared for public release but not published; the public history starts at 2.2.
 - Push subscriptions are only removed on 404/410; other push errors are recorded instead of silently dropping devices.
 - Notification clicks only open same-origin URLs.
 
-[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/kuanlinb/agentotp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/kuanlinb/agentotp/releases/tag/v2.2.0

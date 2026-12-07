@@ -78,9 +78,7 @@ install button.
 
 **Later: updates.** Your copy on GitHub is a clone, so there is no "Sync fork" button. Instead open your copy →
 **Actions** → **Update AgentOTP** → **Run workflow**; Cloudflare redeploys by itself. To hear about new versions,
-click **Watch → Custom → Releases** on this repository. Details in [docs/deploy.md](docs/deploy.md#updating). Your copy may also get Dependabot pull requests, because it
-copied AgentOTP's own Dependabot settings: close them rather than merge them (merging deploys straight to your site).
-The first **Update AgentOTP** run removes those settings.
+click **Watch → Custom → Releases** on this repository. Details in [docs/deploy.md](docs/deploy.md#updating).
 
 ## What it does
 
