@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { api, errorMessage } from "@/lib/api";
-import { PageHeader } from "@/App";
+import { PageHeader, useMe } from "@/App";
 import { dateTime, relTime } from "@/lib/time";
 import { useT } from "@/i18n";
 import { agentsMsgs } from "@/i18n/agents";
@@ -45,6 +45,7 @@ const MCP_URL = `${ORIGIN}/mcp`;
 
 export function AgentsPage() {
   const t = useT(agentsMsgs);
+  const { refresh } = useMe();
   const [conns, setConns] = useState<Conn[] | null>(null);
   const [accounts, setAccounts] = useState<PickableAccount[]>([]);
   const [creating, setCreating] = useState(false);
@@ -75,6 +76,7 @@ export function AgentsPage() {
       await api("DELETE", `/app-api/connections/${c.id}`);
       toast.success(t.revoked);
       load();
+      refresh(); // 復原後的提醒要跟著少一個
     } catch (e) {
       toast.error(errorMessage(e));
     }

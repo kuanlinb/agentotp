@@ -16,6 +16,7 @@ import { ApprovePage } from "@/pages/Approve";
 import { ConnectPage } from "@/pages/Connect";
 import { RootKeyPage, RootSecretProblemPage, type SetupStatus } from "@/pages/RootKey";
 import { PendingApprovals } from "@/components/PendingApprovals";
+import { RecoveryNotice } from "@/components/RecoveryNotice";
 import { useLocale, useT } from "@/i18n";
 import { appMsgs } from "@/i18n/app";
 
@@ -42,11 +43,13 @@ export function App() {
   const { locale } = useLocale();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [status, setStatus] = useState<SetupStatus | null>(null);
+  const [recovered, setRecovered] = useState<{ connections: number } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const r = await api<{ user: Me | null }>("GET", "/auth/me");
+      const r = await api<{ user: Me | null; recovery_notice?: { connections: number } | null }>("GET", "/auth/me");
       setMe(r.user);
+      setRecovered(r.recovery_notice ?? null);
     } catch {
       // 網路錯誤或太頻繁：保留原本的狀態，不要當成被登出（第一次載入才顯示登入頁）
       // 根金鑰沒設定（503）或不能用（500）時也會到這裡，下面的設定狀態會說明怎麼修
@@ -99,9 +102,10 @@ export function App() {
   if (!me) return <Shell><LoginPage onDone={refresh} recoverEnabled={!!status?.recover_enabled} /><AppToaster /></Shell>;
 
   let page;
-  if (path.startsWith("/approve/")) page = <ApprovePage id={path.split("/")[2]} />;
+  // key：點另一則通知就換成全新的一頁，不能留著上一個要求的內容和選好的時間
+  if (path.startsWith("/approve/")) page = <ApprovePage key={path} id={path.split("/")[2]} />;
   else if (path.startsWith("/connect/")) page = <ConnectPage rid={path.split("/")[2]} />;
-  else if (path === "/agents") page = <AgentsPage />;
+  else if (path === "/agents") page = <AgentsPage key={recovered ? "recovered" : "normal"} />;
   else if (path === "/activity") page = <ActivityPage />;
   else if (path === "/settings") page = <SettingsPage />;
   else page = <VaultPage />;
@@ -112,7 +116,7 @@ export function App() {
     <MeCtx.Provider value={{ me, refresh }}>
       <Shell>
         <main className={cn("mx-auto w-full max-w-2xl px-4 pt-[max(env(safe-area-inset-top),1rem)] lg:max-w-5xl lg:px-10 lg:pt-10",
-          showTabs ? "pb-28 lg:pb-12 lg:pl-[17rem]" : "pb-10")}>{showTabs && <PendingApprovals />}{page}</main>
+          showTabs ? "pb-28 lg:pb-12 lg:pl-[17rem]" : "pb-10")}>{showTabs && recovered && <RecoveryNotice connections={recovered.connections} onDone={refresh} />}{showTabs && <PendingApprovals />}{page}</main>
         {showTabs && (
           <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:inset-y-0 lg:left-0 lg:right-auto lg:w-60 lg:border-r lg:border-t-0 lg:bg-card lg:pb-0 lg:backdrop-blur-none">
             <div className="hidden items-center gap-3 px-6 pb-6 pt-8 lg:flex">

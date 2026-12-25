@@ -3,8 +3,8 @@
 **2FA codes for AI agents, approved on your phone.**
 
 Your agent hits a login that asks for a 2FA code. With AgentOTP it asks for the code over MCP or REST, you get a push
-notification with the agent's reason, and one tap with Face ID lets exactly that code through. Agents only see the
-accounts you picked, and every code they read is logged.
+notification. Tap it to see the agent's reason, and allow or deny with Face ID. Agents only see the accounts you
+picked, and every code they read is logged.
 
 It is a self-hosted TOTP vault on the Cloudflare Workers free plan, with a passkey-only web app for people.
 
@@ -96,14 +96,18 @@ click **Watch → Custom → Releases** on this repository. Details in [docs/dep
 - Remote MCP server at `https://<your-instance>/mcp` with OAuth (claude.ai, the Claude apps, Claude Code and other
   MCP clients), or a static `abx_…` token.
 - REST: `GET /api/v1/accounts` and `GET /api/v1/code?query=github` with `Authorization: Bearer abx_…`.
-- Each connection only sees the accounts you chose, and every code request is written to the activity log.
+- Each connection only sees the accounts you chose. The activity log records every code that is released, and a request
+  that waits for your approval once. Lookups that are refused before anyone is asked (no such account, too many requests)
+  are merged: at most one entry a minute per connection.
 
 **Approvals**
 
-- Mark an account "ask me first". An agent's request sends a push notification with the agent's stated reason;
-  you approve with a passkey.
+- Mark an account "ask me first". An agent's request sends you a push notification; tap it to see the agent's
+  stated reason, and approve with a passkey. An approval counts only for the reason you saw,
+  except that a retry which sends back that request's `approval_id` may word it differently.
 - Grant once, for 15 minutes, 1 hour or 8 hours, or always. Revoke grants and connections at any time.
-- Optional notification on every agent access, per account.
+- Optional notification when an agent gets a code without asking you, per account: at most one per connection and
+  account in each 10-minute window.
 
 ## Agent API in one minute
 
@@ -115,27 +119,46 @@ curl -H "Authorization: Bearer abx_..." \
 | Parameter | Range | Meaning |
 |---|---|---|
 | `query` | | Account id, exact label, or a partial match on issuer or label |
-| `reason` | short text | Shown to you, marked as untrusted text, when approval is needed |
+| `reason` | up to 200 characters | Shown to you, marked as untrusted text, when approval is needed. A different reason needs its own approval; a longer one is refused |
+| `approval_id` | from the last response | Pass it when you call again after `pending_approval`: the retry then uses that request's answer and no other, even if the reason is reworded |
 | `wait_seconds` | 0–25, default 20 | How long the request waits for your approval before it returns |
 | `min_validity_seconds` | 0–20, default 0 | If the current code expires sooner than this, wait for the next one |
 
 The response is either `status: "ok"` with `code`, `expires_in` and `next_code`, or `status: "pending_approval"`
 (HTTP 202 with a `Retry-After` header) with `approval_id` and `retry_after_seconds`. Pending approval is not an
-error: call again with the same arguments after `retry_after_seconds`. The MCP tools `list_2fa_accounts` and
+error: call again with the same arguments plus `approval_id` after `retry_after_seconds`. When you approved just that
+one request (`approval: "approved"`), `next_code` is left out: one approval releases one code. The MCP tools `list_2fa_accounts` and
 `get_2fa_code` take the same arguments and return the same fields.
 
 ## How it compares
 
-| | AgentOTP | Phone authenticator apps (Google Authenticator, Aegis, 2FAS) | Password managers with TOTP (1Password, Bitwarden) | Self-hosted TOTP web apps (for example 2FAuth) |
-|---|---|---|---|---|
-| Runs on | Your Cloudflare account, free plan | Your phone | Vendor cloud, or your server | Your server (PHP and a database) |
-| Sign-in | Passkey only | Device unlock | Master password and/or passkey | Password, optional WebAuthn |
-| AI agent access | MCP (OAuth) and REST, limited per connection | No | CLI and service accounts | REST API |
-| Phone approval per agent request | Yes, per account, with time-boxed grants | No | No | No |
-| Stores passwords | No | No | Yes | No |
-| Cost | Free plan | Free | Paid tiers | Free, plus hosting |
+| | AgentOTP | Phone authenticator apps | 1Password | Bitwarden | 2FAuth |
+|---|---|---|---|---|---|
+| Runs on | Your Cloudflare account | Your phone ([Google Authenticator][ga], [Aegis][aegis], [2FAS][2fas]) | Vendor cloud | Vendor cloud, or [your server][bw-host] | [Your server][2fauth-host] (PHP and a database) |
+| AI agent access | MCP (OAuth) and REST, limited per connection | None described | [1Password for Claude][1p-claude] and [Agentic Autofill][1p-agentic] fill in logins, one-time codes included; [CLI][1p-cli] prints codes | [MCP server][bw-mcp] on your own computer and [CLI][bw-cli], both can read codes; [Agent Access SDK][bw-agent] (early alpha) | [REST API][2fauth-api] with a personal access token |
+| A person approves the agent's request | Per account: each request, or for a period you choose; on any signed-in device, with a push notification | Not for agents. 2FAS asks on the phone when [its browser extension][2fas] wants a code | 1Password for Claude: [each request, in the desktop app][1p-claude]. With Browserbase: [on mobile or desktop][1p-browserbase] | MCP server and CLI: none described. Agent Access SDK: [in the CLI][bw-agent] | None described |
+| Does the agent see the code? | Yes | | [No][1p-claude] with 1Password for Claude; yes with the CLI | Yes with the MCP server and CLI | Yes |
+| Stores passwords | No | No | Yes | Yes | No |
+| Cost | Free plan | Free | [Paid, 14-day trial][1p-price] | [Paid plan][bw-totp] for TOTP codes | Free, plus hosting |
 
-Based on public documentation as of November 2026. Corrections are welcome in an issue.
+Based on the linked vendor pages, read in December 2026. "None described" means those pages do not mention it.
+Corrections are welcome in an issue.
+
+[ga]: https://support.google.com/accounts/answer/1066447
+[aegis]: https://github.com/beemdevelopment/Aegis
+[2fas]: https://2fas.com/support/2fas-auth-browser-extension/how-does-the-browser-extension-work/
+[1p-claude]: https://support.1password.com/1password-claude-security/
+[1p-agentic]: https://www.1password.dev/security-for-ai
+[1p-browserbase]: https://1password.com/press/2025/oct/browserbase-ai-security-partnership
+[1p-cli]: https://www.1password.dev/cli/reference/management-commands/item
+[1p-price]: https://1password.com/pricing/personal
+[bw-host]: https://bitwarden.com/help/self-host-bitwarden/
+[bw-mcp]: https://github.com/bitwarden/mcp-server
+[bw-cli]: https://bitwarden.com/help/cli/
+[bw-agent]: https://bitwarden.com/blog/introducing-agent-access-sdk/
+[bw-totp]: https://bitwarden.com/help/integrated-authenticator/
+[2fauth-host]: https://docs.2fauth.app/getting-started/installation/self-hosted-server/
+[2fauth-api]: https://docs.2fauth.app/api/
 
 ## Limitations
 

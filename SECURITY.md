@@ -19,8 +19,9 @@ What to expect:
 
 ## Supported versions
 
-Only the latest release on the default branch gets security fixes. Self-hosted instances should update by syncing
-their fork (see [docs/deploy.md](docs/deploy.md#updating)).
+Only the latest release on the default branch gets security fixes. Update your instance as described in
+[docs/deploy.md](docs/deploy.md#updating): a copy made by the Deploy button with **Actions → Update AgentOTP**, a fork
+with **Sync fork**, a command-line install with `git pull`, `npm ci` and `npm run deploy`.
 
 ## Scope
 

@@ -2,7 +2,8 @@
 //
 // Without wrangler.prod.jsonc: deploys the public wrangler.jsonc. `wrangler deploy` creates the
 // D1 database and KV namespace on the first run; migrations are applied before the deploy when the
-// database already exists, and again right after it (the first deploy is what creates the database).
+// database already exists (if that fails, nothing is deployed), and again right after it (the first
+// deploy is what creates the database).
 //
 // With wrangler.prod.jsonc (an owner's existing instance): merges it over wrangler.jsonc, prints the
 // pending migrations and deploys code only. Pass --migrate to apply migrations first; take a D1 Time
@@ -37,17 +38,23 @@ if (dryRun) {
   if (args.includes("--migrate")) d1("apply");
   else d1("list");
 } else {
-  // On a first deploy the database does not exist yet, so this fails; the apply after the deploy is the one that
-  // counts. Its output is held back so a newcomer reading the build log does not see a red ERROR for nothing.
   const cmd = ["wrangler", "d1", "migrations", "apply", "DB", "--remote", "--config", cfg];
   console.log(`> ${npx} ${cmd.join(" ")}`);
   const r = spawnSync(npx, cmd, { stdio: ["inherit", "pipe", "pipe"], shell: win, cwd: ROOT, encoding: "utf8" });
+  const out = [r.stdout, r.stderr].join("\n");
+  // The one failure that is fine is a first deploy: no database with the configured name exists, and `wrangler deploy`
+  // creates it. That error is held back so a newcomer reading the build log does not see a red ERROR for nothing.
+  // Anything else stops here, or an existing instance would run the new code on the old schema.
+  const db = config.d1_databases?.find((d) => d.binding === "DB");
+  const firstDeploy = !!db?.database_name && !db.database_id &&
+    out.replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ").includes(`Couldn't find a D1 DB named '${db.database_name}'`);
   if (r.status === 0) process.stdout.write(r.stdout || "");
-  else {
-    const reason = [r.stdout, r.stderr].join("\n").split("\n").map((l) => l.replace(/^.*\[ERROR\]\s*/, "").trim())
-      .find((l) => /not found|does not exist|couldn't find|no database/i.test(l));
-    console.log("Migrations will run after the deploy instead (normal on a first deploy: the database is created by it).");
-    if (reason) console.log(`  (${reason})`);
+  else if (firstDeploy) {
+    console.log(`There is no database "${db.database_name}" yet: this deploy creates it, and the migrations run right after.`);
+  } else {
+    process.stdout.write(out);
+    console.error("\nThe migrations failed, so nothing was deployed: the Worker that is running now has not changed.\nFix the error above and deploy again.");
+    process.exit(r.status || 1);
   }
 }
 

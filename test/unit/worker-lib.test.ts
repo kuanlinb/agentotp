@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decryptSecret, encryptSecret } from "../../worker/lib/crypto";
-import { findAccount, hasPushDevice, ipKey, pendingMessage } from "../../worker/lib/core";
+import { cleanReason, findAccount, hasPushDevice, ipKey, pendingMessage } from "../../worker/lib/core";
 import { csvCell } from "../../worker/lib/csv";
 import type { Env } from "../../worker/env";
 
@@ -103,5 +103,14 @@ describe("pending-approval message for the agent", () => {
     expect(none).toMatch(/no device with notifications/);
     expect(none).toContain("open https://otp.example.com");
     expect(none).toMatch(/call again in 10 seconds with the same arguments/);
+  });
+});
+
+describe("cleanReason", () => {
+  it("drops characters nobody can see and keeps the ones real text needs", () => {
+    expect(cleanReason("pay\u200b rent\u{e0041}\u200e\u2800")).toBe("pay rent");
+    expect(cleanReason("line one\n\u202Eline two")).toBe("line one line two");
+    expect(cleanReason("👩\u200d💻 می\u200cخواهم ❤\ufe0f")).toBe("👩\u200d💻 می\u200cخواهم ❤\ufe0f");
+    expect(cleanReason("\u200b\u{e0020}")).toBeNull();
   });
 });

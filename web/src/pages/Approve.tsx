@@ -3,6 +3,7 @@ import { ArrowLeft, Ban, Bot, Fingerprint, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useMe } from "@/App";
 import { api, errorMessage } from "@/lib/api";
 import { useRouter } from "@/lib/router";
 import { dateTime } from "@/lib/time";
@@ -37,6 +38,7 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, 
 export function ApprovePage({ id }: { id: string }) {
   const t = useT(approveMsgs);
   const { navigate } = useRouter();
+  const { refresh } = useMe();
   const [a, setA] = useState<Approval | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<Decision | null>(null);
@@ -57,12 +59,16 @@ export function ApprovePage({ id }: { id: string }) {
   }, [pending]);
 
   const decide = async (decision: Decision, grantSeconds = grant) => {
+    // 只決定畫面上顯示的那一個要求
+    if (a?.id !== id) return;
     if (decision === "deny_revoke" && !confirm(t.denyRevokeConfirm)) return;
     setBusy(decision);
     try {
       await api("POST", `/app-api/approvals/${id}`, { decision, ...(decision === "approve" && { grant_seconds: Number(grantSeconds) }) });
       toast.success(decision === "approve" ? t.approvedToast : decision === "deny" ? t.deniedToast : t.revokedToast);
-      navigate("/", true);
+      if (decision === "deny_revoke") refresh(); // 復原後的提醒要跟著少一個
+      // 等 Face ID 的時候可能已經點了另一則通知：不要把那一頁關掉
+      if (location.pathname === `/approve/${id}`) navigate("/", true);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {

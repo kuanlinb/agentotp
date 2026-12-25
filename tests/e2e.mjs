@@ -411,7 +411,42 @@ try {
   r = await api(ownToken, `/api/v1/code?query=mybank&wait_seconds=0&reason=${encodeURIComponent("pay rent\n\u202Eevil now")}`);
   check("wait_seconds=0 -> pending_approval at once", r.status === 202 && r.body.status === "pending_approval" && r.body.retry_after_seconds === 10 && Date.now() - t1 < 8000,
     `${r.status} ${Date.now() - t1}ms`);
+  const bankAsk = r.body.approval_id;
+  const bankAsk2 = (await api(ownToken, "/api/v1/code?query=mybank&wait_seconds=0&reason=check%20balance")).body.approval_id;
   check("REST rejects bad wait_seconds", (await api(ownToken, "/api/v1/code?query=mybank&wait_seconds=99")).status === 400);
+  await alice.page.goto(`${BASE}/`);
+  const banners = alice.page.getByRole("button", { name: /要求「MyBank」的驗證碼/ });
+  await banners.first().waitFor();
+  const bannerTexts = (await banners.allInnerTexts()).join(" | ");
+  check("each waiting request shows its reason in the banner", bannerTexts.includes("「pay rent evil now」") && bannerTexts.includes("「check balance」"), bannerTexts);
+  await alice.page.screenshot({ path: `${SHOTS}/08b-pending-reasons.png` });
+  {
+    // 看著第一個要求時點了第二個的通知：畫面、選的時間、確認視窗都不能是另一個要求的
+    const page = alice.page;
+    const reason = page.getByTestId("approval-reason"), allow = page.getByTestId("approve-allow");
+    const open = (id) => page.evaluate((url) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "navigate", url } })), `/approve/${id}`);
+    let release;
+    const held = new Promise((r) => (release = r));
+    await page.route(`**/app-api/approvals/${bankAsk2}`, async (route) => { await held; await route.continue(); });
+    await page.goto(`${BASE}/approve/${bankAsk}`);
+    await reason.getByText("pay rent evil now").waitFor();
+    await page.getByRole("radio", { name: "8 小時" }).click();
+    await page.getByRole("button", { name: /一律允許這個 AI/ }).click();
+    await page.getByRole("dialog").waitFor();
+    await open(bankAsk2);
+    await page.waitForTimeout(500);
+    check("opening another request hides the first one while it loads", (await reason.count()) + (await allow.count()) + (await page.getByRole("dialog").count()) === 0);
+    await open(bankAsk);
+    await reason.getByText("pay rent evil now").waitFor();
+    release();
+    await page.waitForTimeout(1000);
+    check("a late answer does not replace the request on screen", (await reason.innerText()).includes("pay rent evil now"), await reason.innerText());
+    await open(bankAsk2);
+    await reason.getByText("check balance").waitFor();
+    check("the duration chosen for one request does not carry over to another",
+      (await page.getByRole("radio", { checked: true }).innerText()) !== "8 小時" && (await page.getByRole("dialog").count()) === 0);
+    await page.unroute(`**/app-api/approvals/${bankAsk2}`);
+  }
   await alice.page.goto(`${BASE}/approve/${r.body.approval_id}`);
   const reasonText = await alice.page.getByTestId("approval-reason").innerText();
   check("AI reason shown, control chars stripped", reasonText.includes("pay rent evil now") && !/[\u202E\n]/.test(reasonText), reasonText);
@@ -419,9 +454,12 @@ try {
   await alice.page.screenshot({ path: `${SHOTS}/09b-approve-grant.png` });
   await alice.page.getByRole("button", { name: /^允許/ }).click();
   await alice.page.getByText(/已允許/).waitFor({ timeout: 15000 });
-  r = await api(ownToken, "/api/v1/code?query=mybank");
+  r = await api(ownToken, `/api/v1/code?query=mybank&approval_id=${bankAsk}`);
+  const settled = await inPage(alice.page, "GET", "/app-api/approvals");
+  check("allowing for a period also settles the other waiting request", bankAsk2 !== bankAsk && settled.body.approvals.length === 0, String(settled.body.approvals.length));
   check("approved request gets its code", r.status === 200 && validCodes(S.bank).includes(r.body.code));
   check("code result says it was just approved", r.body?.approval === "approved", r.body?.approval);
+  check("a one-time approval does not include next_code", r.status === 200 && !("next_code" in r.body), Object.keys(r.body || {}).join(","));
   t1 = Date.now();
   r = await api(ownToken, "/api/v1/code?query=mybank&wait_seconds=0");
   check("within the 1-hour grant: no new approval", r.status === 200 && Date.now() - t1 < 5000, `${r.status}`);
@@ -645,9 +683,15 @@ try {
     await lost.page.getByRole("heading", { name: "設定" }).waitFor({ timeout: 15000 });
     check("another device signs in with the passkey about to be removed", (await inPage(lost.page, "GET", "/app-api/vault")).status === 200);
     const secondCredId = secondCreds[0].credentialId.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const early = (await inPage(alice.page, "POST", "/app-api/admin/invites", { note: "before-removal" })).body.url.split("#")[1];
+    await alice.page.reload();
+    const listed = alice.page.locator("li", { hasText: "before-removal" });
+    await listed.waitFor({ timeout: 15000 });
     alice.page.once("dialog", (d) => d.accept());
     await alice.page.getByRole("button", { name: "移除「我的 iPhone」" }).click();
     await alice.page.getByText("已移除").waitFor({ timeout: 15000 });
+    check("removing a passkey cancels an admin's unused invites", (await inPage(alice.page, "POST", "/auth/invite/check", { token: early })).status === 400);
+    check("the list of unused invites follows without a reload", await listed.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false));
     pk = (await inPage(alice.page, "GET", "/app-api/passkeys")).body.passkeys;
     check("remove passkey (needs Face ID), last one kept", pk.length === 1);
     check("the renamed (original) passkey was the one removed", pk[0].cred_id === secondCredId, pk[0].cred_id);
@@ -1140,6 +1184,8 @@ try {
     check("sudo for Owner2", await sudoInPage(owner2.page));
     const o2add = await inPage(owner2.page, "POST", "/app-api/accounts", { manual: { issuer: "O2Bank", secret: randSecret() } });
     const o2id = o2add.body.created?.[0]?.id;
+    const o2conn = (await inPage(owner2.page, "POST", "/app-api/connections", { name: "o2-agent", account_ids: [o2id] })).body;
+    check("Owner2's token works before they are disabled", (await api(o2conn.token, "/api/v1/code?query=o2bank")).status === 200);
     const aliceId2 = (await inPage(owner2.page, "GET", "/app-api/users")).body.users.find((u) => u.display_name === "Alice")?.id;
     await inPage(owner2.page, "POST", `/app-api/accounts/${o2id}/shares`, { user_id: aliceId2 });
     await inPage(alice.page, "POST", `/app-api/accounts/${o2id}/shares/accept`);
@@ -1151,7 +1197,130 @@ try {
     await inPage(alice.page, "POST", `/app-api/admin/users/${owner2Id}/disable`, { disabled: true });
     const gone = !(await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.some((a) => a.id === o2id);
     check("accounts shared by a disabled user are frozen", seen && gone, `seen:${seen} gone:${gone}`);
+    await inPage(alice.page, "POST", `/app-api/admin/users/${owner2Id}/disable`, { disabled: false });
+    check("a disabled user's AI connections stay revoked after re-enabling", (await api(o2conn.token, "/api/v1/accounts")).status === 401);
     await owner2.ctx.close();
+  }
+
+  // ---------- 核准只給擁有者看到的那個要求；撤銷和縮小範圍要乾淨 ----------
+  if (BASE.includes("localhost")) {
+    check("sudo for the approval tests", await sudoInPage(alice.page));
+    const mine = (await inPage(alice.page, "GET", "/app-api/vault")).body.accounts.filter((a) => a.mine);
+    const bank = mine.find((a) => a.issuer === "MyBank"), gh = mine.find((a) => a.issuer === "GitHub");
+    await inPage(alice.page, "PATCH", `/app-api/accounts/${bank.id}`, { require_approval: true });
+    const newConn = async (name) => (await inPage(alice.page, "POST", "/app-api/connections", { name, account_ids: [bank.id] })).body;
+    const ask = (token, reason, extra = "") => api(token, `/api/v1/code?query=mybank&wait_seconds=0&reason=${encodeURIComponent(reason)}${extra}`);
+    const decide = (id, decision, grant_seconds = 0) => inPage(alice.page, "POST", `/app-api/approvals/${id}`, { decision, grant_seconds });
+
+    const c1 = await newConn("reasons");
+    const same = await Promise.all([1, 2, 3].map(() => ask(c1.token, "view statement")));
+    check("identical parallel requests share one approval", new Set(same.map((x) => x.body.approval_id)).size === 1, same.map((x) => x.body.approval_id).join(","));
+    const idA = same[0].body.approval_id;
+    const idB = (await ask(c1.token, "wire transfer")).body.approval_id;
+    const shown = (await inPage(alice.page, "GET", "/app-api/approvals")).body.approvals.map((x) => x.reason);
+    check("a different reason gets its own request, and the owner sees both", idA !== idB && shown.includes("view statement") && shown.includes("wire transfer"), shown.join(" | "));
+    await decide(idA, "approve");
+    check("another reason cannot use the approval", (await ask(c1.token, "wire transfer")).status === 202);
+    const got = await ask(c1.token, "the statement, please", `&approval_id=${idA}`);
+    check("a reworded retry with approval_id gets its code", got.status === 200 && got.body.approval === "approved", `${got.status}`);
+    const idC = (await ask(c1.token, "third")).body.approval_id;
+    await decide(idB, "deny");
+    check("a denial covers the other waiting requests", (await decide(idC, "approve")).status === 409);
+    check("new wording does not get around a denial", (await ask(c1.token, "something else")).status === 403);
+    const overMcp = await mcp(c1.token, { jsonrpc: "2.0", id: 70, method: "tools/list" });
+    const tool = overMcp.body?.result?.tools?.find((x) => x.name === "get_2fa_code");
+    check("get_2fa_code is not marked read-only and takes approval_id", tool?.annotations?.readOnlyHint === false && !!tool.inputSchema.properties.approval_id, JSON.stringify(tool?.annotations));
+
+    // 「不用再問」：移出連線再加回來、「先問我」關掉再打開，都不能復活
+    const c2 = await newConn("grants");
+    const grant = async () => { await decide((await ask(c2.token, "x")).body.approval_id, "approve", 28800); await ask(c2.token, "x"); return (await ask(c2.token, "x")).body.approval; };
+    const g1 = await grant();
+    await inPage(alice.page, "PATCH", `/app-api/connections/${c2.id}`, { account_ids: [gh.id] });
+    await inPage(alice.page, "PATCH", `/app-api/connections/${c2.id}`, { account_ids: [gh.id, bank.id] });
+    check("removing an account from a connection ends its 'don't ask' period", g1 === "temporary_grant" && (await ask(c2.token, "x")).status === 202, g1);
+    const g2 = await grant();
+    await inPage(alice.page, "PATCH", `/app-api/accounts/${bank.id}`, { require_approval: false });
+    await inPage(alice.page, "PATCH", `/app-api/accounts/${bank.id}`, { require_approval: true });
+    check("turning 'Ask me first' back on ends old 'don't ask' periods", g2 === "temporary_grant" && (await ask(c2.token, "x")).status === 202, g2);
+
+    // 等待中的要求：連線一撤銷就取消
+    const c3 = await newConn("waiting");
+    const waiting = api(c3.token, "/api/v1/code?query=mybank&wait_seconds=6&reason=wait");
+    await alice.page.waitForTimeout(1500);
+    const w = (await inPage(alice.page, "GET", "/app-api/approvals")).body.approvals.find((x) => x.reason === "wait");
+    await inPage(alice.page, "DELETE", `/app-api/connections/${c3.id}`);
+    const left = (await inPage(alice.page, "GET", "/app-api/approvals")).body.approvals.some((x) => x.id === w?.id);
+    check("revoking a connection cancels its waiting request", !!w && !left && (await decide(w.id, "approve")).status === 409 && !(await waiting).body?.code);
+    for (const x of [c1, c2]) await inPage(alice.page, "DELETE", `/app-api/connections/${x.id}`);
+
+    // 壞的輸入
+    const badDays = await inPage(alice.page, "POST", "/app-api/connections", { name: "x", account_ids: [bank.id], expires_days: "30 days" });
+    const badBodies = [
+      await inPage(alice.page, "POST", "/app-api/connections", { name: "x", account_ids: { a: 1 } }),
+      await inPage(alice.page, "PATCH", "/app-api/me", null),
+      await inPage(alice.page, "POST", "/auth/device-link/check", null),
+    ];
+    check("an unreadable token expiry is refused, not turned into 'never'", badDays.status === 400, `${badDays.status}`);
+    check("malformed bodies get 400, not 500", badBodies.every((x) => x.status === 400), badBodies.map((x) => x.status).join(","));
+    const gone = await inPage(alice.page, "DELETE", "/app-api/passkeys/does-not-exist");
+    check("removing an unknown passkey is 404", gone.status === 404, `${gone.status} ${gone.body?.error}`);
+  }
+
+  // ---------- 加裝置連結跟著舊裝置一起作廢；復原後提醒 AI 連線還在 ----------
+  if (BASE.includes("localhost")) {
+    const linkWorks = async (url) => (await fetch(`${BASE}/auth/device-link/check`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ token: url.split("#")[1] }) })).status === 200;
+    const rec = await newUser(browser, "Rec");
+    await register(rec, await inviteViaTestApi());
+    await sudoInPage(rec.page);
+    const l1 = (await inPage(rec.page, "POST", "/auth/device-link")).body.url;
+    const before = await linkWorks(l1);
+    await inPage(rec.page, "POST", "/app-api/sessions/revoke-others");
+    check("signing out other devices cancels an unused add-device link", before && !(await linkWorks(l1)));
+    const acct = (await inPage(rec.page, "POST", "/app-api/accounts", { manual: { issuer: "RecMail", secret: randSecret() } })).body.created[0].id;
+    const tok = (await inPage(rec.page, "POST", "/app-api/connections", { name: "rec-agent", account_ids: [acct] })).body.token;
+    await inPage(rec.page, "POST", "/app-api/connections", { name: "rec-second", account_ids: [acct] });
+    const tok3 = (await inPage(rec.page, "POST", "/app-api/connections", { name: "rec-third", account_ids: [acct] })).body.token;
+    const l2 = (await inPage(rec.page, "POST", "/auth/device-link")).body.url;
+    const recId = (await inPage(rec.page, "GET", "/auth/me")).body.user.id;
+    const recovery = () => fetch(`${BASE}/test/invite`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ kind: "recovery", target_user_id: recId }) }).then((x) => x.json());
+    const inv = await recovery(), spare = await recovery();
+    const fresh = await newUser(browser, "Rec-new-phone");
+    await fresh.page.goto(inv.url);
+    await fresh.page.getByRole("button", { name: "建立 Passkey" }).click();
+    const notice = (n) => fresh.page.getByRole("heading", { name: `復原前的 ${n} 個 AI 連線還能用` }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+    const told = await notice(3);
+    await fresh.page.screenshot({ path: `${SHOTS}/18-recovery-notice.png` });
+    check("recovery keeps AI connections working and says so", told && (await api(tok, "/api/v1/accounts")).status === 200);
+    check("recovery cancels add-device links made by the old device", !(await linkWorks(l2)));
+    const spareUse = await inPage(fresh.page, "POST", "/auth/invite/check", { token: spare.token });
+    check("recovery cancels other unused recovery links", spareUse.status === 400, `${spareUse.status}`);
+    await sudoInPage(fresh.page);
+    // 一個一個撤銷：不用重新整理，提醒的數量就要跟著變。在審核頁「拒絕並撤銷」也一樣
+    await fresh.page.getByRole("button", { name: "先看有哪些" }).click();
+    fresh.page.once("dialog", (d) => d.accept());
+    await fresh.page.locator("li", { hasText: "rec-second" }).getByRole("button", { name: "撤銷", exact: true }).click();
+    check("the recovery notice counts down as connections are revoked one by one", await notice(2));
+    await inPage(fresh.page, "PATCH", `/app-api/accounts/${acct}`, { require_approval: true });
+    const waiting = (await api(tok3, "/api/v1/code?query=recmail&wait_seconds=0")).body.approval_id;
+    await fresh.page.goto(`${BASE}/approve/${waiting}`);
+    fresh.page.once("dialog", (d) => d.accept());
+    await fresh.page.getByRole("button", { name: "拒絕並撤銷這個連線" }).click();
+    check("the recovery notice counts down after 'deny and revoke'", await notice(1));
+    await fresh.page.waitForTimeout(1100);
+    const tok2 = (await inPage(fresh.page, "POST", "/app-api/connections", { name: "rec-new", account_ids: [acct] })).body.token;
+    await fresh.page.reload();
+    check("the recovery notice does not count a connection made after the recovery", await notice(1));
+    let asked = "";
+    fresh.page.once("dialog", (d) => { asked = d.message(); d.accept(); });
+    await fresh.page.getByRole("button", { name: "撤銷所有 AI 連線" }).click();
+    await fresh.page.getByText("已撤銷所有 AI 連線").waitFor();
+    check("'revoke all' says it includes newer connections", asked.includes("復原之後才新增的也包括在內"), asked);
+    check("'revoke all' ends the AI connections, old and new", (await api(tok, "/api/v1/accounts")).status === 401 && (await api(tok2, "/api/v1/accounts")).status === 401);
+    await fresh.page.reload();
+    await fresh.page.getByRole("heading", { name: "保險箱" }).waitFor();
+    check("the recovery notice shows only once", (await fresh.page.getByText("AI 連線還能用").count()) === 0 && (await inPage(fresh.page, "GET", "/auth/me")).body.recovery_notice === null);
+    await rec.ctx.close();
+    await fresh.ctx.close();
   }
 
   // ---------- /mcp 的錯誤 token 也有持久的限流 ----------

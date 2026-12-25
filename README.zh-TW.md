@@ -2,8 +2,8 @@
 
 **給 AI agent 用的兩步驟驗證碼，每次都由你在手機上核准。**
 
-agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 AgentOTP 要。你的手機會收到推播，上面寫著 agent 要碼的理由，
-用 Face ID 按一下，這一組碼才會給它。agent 只看得到你指定的帳號，每次取碼都有紀錄。
+agent 登入網站時被要求輸入驗證碼，就透過 MCP 或 REST 向 AgentOTP 要。你的手機會收到推播，點開就看得到 agent 要碼的理由，
+用 Face ID 允許或直接拒絕。agent 只看得到你指定的帳號，每次取碼都有紀錄。
 
 它是自己架的 TOTP 保險箱，跑在 Cloudflare Workers 免費方案；人用的網頁 App 只能用 Passkey 登入。
 
@@ -87,7 +87,8 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 ### 部署失敗怎麼辦
 
 - **出現「Cloudflare could not create the Git repository」**：通常是你的 GitHub 已經有同名的 repo。把頁面最上面的 repo 名稱改掉再試一次。
-- **建置紀錄最後寫著「D1 binding 'DB' references database '…' which was not found」**：Cloudflare 交給建置的是一個不存在的資料庫，
+- **建置紀錄最後寫著「The migrations failed, so nothing was deployed」，上面的錯誤是「The database … could not be found」和代碼 7404**
+  （2.3.0 和更早的版本是「D1 binding 'DB' references database '…' which was not found」）：Cloudflare 交給建置的是一個不存在的資料庫，
   我們遇過在出錯後、同一頁重試時發生。失敗那次已經在你的 GitHub 建了 repo，所以重試前先刪掉它（GitHub 上那個新 repo → Settings →
   Delete this repository），不然會撞名；或是重試時換一個 repo 名稱。然後關掉分頁，從部署按鈕重新開始。其他留下的東西可以刪掉，
   也可以不管，放著不會壞，也不會收費：Cloudflare 後台 Workers & Pages → 那個 Worker → Settings → Delete；
@@ -108,13 +109,13 @@ Linux 可以用 `openssl rand -base64 32`，會直接印出一組。存好之後
 
 - 遠端 MCP：`https://<你的網址>/mcp`，用 OAuth 連（claude.ai、Claude App、Claude Code 等 MCP 用戶端），或用固定的 `abx_…` token。
 - REST：`GET /api/v1/accounts`、`GET /api/v1/code?query=github`，標頭帶 `Authorization: Bearer abx_…`。
-- 每個連線只看得到你選的帳號，每次取碼都寫進「紀錄」。
+- 每個連線只看得到你選的帳號。每次給出驗證碼都寫進「紀錄」；等你核准的請求只記一次；還沒問你就被擋下的（找不到帳號、次數太多）會合併，每個連線每分鐘最多記一筆。
 
 **核准**
 
-- 帳號可以設成「AI 取碼前先問我」。agent 一要碼，手機就收到推播，上面有 agent 自己說的理由；你用 Passkey 允許才放行。
+- 帳號可以設成「AI 取碼前先問我」。agent 一要碼，手機就收到推播，點開看得到 agent 自己說的理由；你用 Passkey 允許才放行。每次允許只算你看到的那個理由；不過 agent 帶著那個請求的 `approval_id` 重試時，理由可以換個說法。
 - 可以只允許這一次，或允許 15 分鐘、1 小時、8 小時、永遠。授權和連線隨時可以撤銷。
-- 也可以讓指定帳號每次被 agent 讀取時都通知你。
+- 也可以讓指定帳號在 agent 沒經過你允許就拿到碼時通知你：同一個連線、同一個帳號，每 10 分鐘一個時段，每個時段最多通知一次。
 
 ## Agent API
 
@@ -126,25 +127,43 @@ curl -H "Authorization: Bearer abx_..." \
 | 參數 | 範圍 | 意思 |
 |---|---|---|
 | `query` | | 帳號 id、完整標籤，或發行者／標籤的部分字串 |
-| `reason` | 短文字 | 需要核准時顯示給你看，會標示成「未經驗證的文字」 |
+| `reason` | 最多 200 字 | 需要核准時顯示給你看，會標示成「未經驗證的文字」。理由不同就要另外核准；超過 200 字會被拒絕 |
+| `approval_id` | 上一次回傳的值 | 收到 `pending_approval` 後再叫一次時帶上：只看那一個請求的結果，就算理由換了說法也一樣 |
 | `wait_seconds` | 0–25，預設 20 | 等你核准最多等幾秒才回傳 |
 | `min_validity_seconds` | 0–20，預設 0 | 目前的碼剩不到這麼多秒，就等下一組 |
 
 回傳有兩種：`status: "ok"`，附 `code`、`expires_in`、`next_code`；或 `status: "pending_approval"`（HTTP 202，帶 `Retry-After` 標頭），附 `approval_id` 和 `retry_after_seconds`。
-等待核准不是錯誤，過 `retry_after_seconds` 秒用同樣的參數再叫一次就好。MCP 的 `list_2fa_accounts`、`get_2fa_code` 兩個工具參數和回傳欄位都一樣。
+等待核准不是錯誤，過 `retry_after_seconds` 秒，用同樣的參數加上 `approval_id` 再叫一次就好。
+如果你只允許了這一次（`approval: "approved"`），就不會附 `next_code`：允許一次只給一組碼。MCP 的 `list_2fa_accounts`、`get_2fa_code` 兩個工具參數和回傳欄位都一樣。
 
 ## 和其他做法比較
 
-| | AgentOTP | 手機驗證器 App（Google Authenticator、Aegis、2FAS） | 有 TOTP 的密碼管理器（1Password、Bitwarden） | 自架的 TOTP 網頁 App（例如 2FAuth） |
-|---|---|---|---|---|
-| 跑在哪裡 | 你的 Cloudflare 帳號，免費方案 | 你的手機 | 廠商的雲端，或你的伺服器 | 你的伺服器（PHP 加資料庫） |
-| 登入方式 | 只有 Passkey | 手機解鎖 | 主密碼和／或 Passkey | 密碼，可加 WebAuthn |
-| AI agent 能不能用 | MCP（OAuth）和 REST，每個連線限定帳號 | 不能 | CLI、服務帳號 | REST API |
-| agent 每次取碼要手機核准 | 可以，逐帳號設定，可給限時授權 | 沒有 | 沒有 | 沒有 |
-| 存密碼 | 不存 | 不存 | 存 | 不存 |
-| 費用 | 免費方案 | 免費 | 有付費方案 | 免費，另付主機費 |
+| | AgentOTP | 手機驗證器 App | 1Password | Bitwarden | 2FAuth |
+|---|---|---|---|---|---|
+| 跑在哪裡 | 你的 Cloudflare 帳號 | 你的手機（[Google Authenticator][ga]、[Aegis][aegis]、[2FAS][2fas]） | 廠商的雲端 | 廠商的雲端，或[你的伺服器][bw-host] | [你的伺服器][2fauth-host]（PHP 加資料庫） |
+| AI agent 能不能用 | MCP（OAuth）和 REST，每個連線限定帳號 | 沒有提到 | [1Password for Claude][1p-claude] 和 [Agentic Autofill][1p-agentic] 會代填登入資料，包括一次性驗證碼；[CLI][1p-cli] 可以印出驗證碼 | 在自己電腦上跑的 [MCP 伺服器][bw-mcp]和 [CLI][bw-cli]，都讀得到驗證碼；[Agent Access SDK][bw-agent]（早期 alpha） | [REST API][2fauth-api]，用個人存取權杖 |
+| 由人核准 agent 的要求 | 逐帳號設定：每次都問，或允許一段時間；任何已登入的裝置都能核准，會發推播 | 沒有針對 agent 的核准。2FAS 的[瀏覽器擴充功能][2fas]要碼時，會在手機上問你 | 1Password for Claude：[每個要求，在桌面 App 核准][1p-claude]。搭配 Browserbase：[在手機或桌面核准][1p-browserbase] | MCP 伺服器和 CLI：沒有提到。Agent Access SDK：[在 CLI 核准][bw-agent] | 沒有提到 |
+| agent 看得到驗證碼嗎 | 看得到 | | 1Password for Claude [看不到][1p-claude]；CLI 看得到 | MCP 伺服器和 CLI 看得到 | 看得到 |
+| 存密碼 | 不存 | 不存 | 存 | 存 | 不存 |
+| 費用 | 免費方案 | 免費 | [付費，試用 14 天][1p-price] | 驗證碼功能要[付費方案][bw-totp] | 免費，另付主機費 |
 
-依據 2026 年 11 月的公開文件。有寫錯的地方，歡迎開 issue 指正。
+依據表中連結的廠商網頁，2026 年 12 月查閱。「沒有提到」是指那些網頁沒有寫。有寫錯的地方，歡迎開 issue 指正。
+
+[ga]: https://support.google.com/accounts/answer/1066447
+[aegis]: https://github.com/beemdevelopment/Aegis
+[2fas]: https://2fas.com/support/2fas-auth-browser-extension/how-does-the-browser-extension-work/
+[1p-claude]: https://support.1password.com/1password-claude-security/
+[1p-agentic]: https://www.1password.dev/security-for-ai
+[1p-browserbase]: https://1password.com/press/2025/oct/browserbase-ai-security-partnership
+[1p-cli]: https://www.1password.dev/cli/reference/management-commands/item
+[1p-price]: https://1password.com/pricing/personal
+[bw-host]: https://bitwarden.com/help/self-host-bitwarden/
+[bw-mcp]: https://github.com/bitwarden/mcp-server
+[bw-cli]: https://bitwarden.com/help/cli/
+[bw-agent]: https://bitwarden.com/blog/introducing-agent-access-sdk/
+[bw-totp]: https://bitwarden.com/help/integrated-authenticator/
+[2fauth-host]: https://docs.2fauth.app/getting-started/installation/self-hosted-server/
+[2fauth-api]: https://docs.2fauth.app/api/
 
 ## 限制
 

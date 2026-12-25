@@ -2,7 +2,7 @@
 import type { Connection, Env } from "../env";
 import { HttpError, clientIp, reqMeta } from "../lib/util";
 import { APP_NAME, APP_SLUG, APP_VERSION } from "../../shared/brand";
-import { auditDenied, connectionAccounts, findAccount, issueCodeForConnection, touchConnection, type IssueOptions, type IssueResult } from "../lib/core";
+import { auditDenied, cleanReason, connectionAccounts, findAccount, issueCodeForConnection, touchConnection, type IssueOptions, type IssueResult } from "../lib/core";
 
 const NO_STORE = { "cache-control": "no-store" };
 
@@ -45,8 +45,10 @@ function intArg(v: unknown, name: string, max: number): number | undefined {
 
 function issueOptions(args: Record<string, unknown>): IssueOptions {
   if (args.reason !== undefined && typeof args.reason !== "string") throw new HttpError(400, "reason must be a string", "invalid_argument");
+  if (args.approval_id !== undefined && typeof args.approval_id !== "string") throw new HttpError(400, "approval_id must be a string", "invalid_argument");
   return {
-    reason: args.reason as string | undefined,
+    reason: cleanReason(args.reason) ?? undefined,
+    approvalId: (args.approval_id as string | undefined) || undefined,
     waitSeconds: intArg(args.wait_seconds, "wait_seconds", 25),
     minValiditySeconds: intArg(args.min_validity_seconds, "min_validity_seconds", 20),
   };
@@ -63,7 +65,7 @@ export async function handleRest(req: Request, env: Env, ctx: ExecutionContext, 
   }
   if (url.pathname === "/api/v1/code") {
     const q = url.searchParams;
-    const opts = issueOptions({ reason: q.get("reason") ?? undefined, wait_seconds: q.get("wait_seconds") ?? undefined, min_validity_seconds: q.get("min_validity_seconds") ?? undefined });
+    const opts = issueOptions({ reason: q.get("reason") ?? undefined, approval_id: q.get("approval_id") ?? undefined, wait_seconds: q.get("wait_seconds") ?? undefined, min_validity_seconds: q.get("min_validity_seconds") ?? undefined });
     const r = await getCode(env, ctx, conn, req, q.get("query") || q.get("account") || "", opts);
     if (r.status === "ok") return jsonRes(codeBody(r));
     if (r.status === "pending") return jsonRes(codeBody(r), 202, { "retry-after": String(r.retry_after) });
@@ -85,7 +87,8 @@ const INSTRUCTIONS =
   `${APP_NAME} provides 2FA (TOTP) codes. Call list_2fa_accounts to see the available accounts, then get_2fa_code to get a code. ` +
   "Pass a short reason (for example \"log in to GitHub to deploy\"); the owner sees it when asked to approve. " +
   "If you need time to type the code, set min_validity_seconds and the server waits for a fresh code. " +
-  "If status is pending_approval, the owner must tap Allow on their phone; call again with the same arguments after retry_after_seconds. " +
+  "If status is pending_approval, the owner must tap Allow on their phone; call again with the same arguments plus the approval_id you got, after retry_after_seconds. " +
+  "Each approval covers one request for the reason you gave; a new purpose needs its own request. " +
   "If the call fails because the owner denied it, stop: do not retry, tell the user. If the connection is rejected as revoked, stop and ask the user to reconnect.";
 
 const ACCOUNT_SCHEMA = {
@@ -102,10 +105,10 @@ const CODE_SCHEMA = {
   properties: {
     status: { type: "string", enum: ["ok", "pending_approval"], description: "ok: code is ready. pending_approval: call again after retry_after_seconds." },
     account_id: { type: "string" }, issuer: { type: "string" }, label: { type: "string" },
-    code: { type: "string" }, next_code: { type: "string" },
+    code: { type: "string" }, next_code: { type: "string", description: "The code after this one. Left out when approval is approved: one approval releases one code" },
     expires_in: { type: "integer", description: "Seconds until code expires" },
     period: { type: "integer" },
-    approval_id: { type: "string" },
+    approval_id: { type: "string", description: "Pass this back in approval_id when you call again" },
     retry_after_seconds: { type: "integer" },
     approval: { type: "string", enum: ["not_required", "approved", "temporary_grant"], description: "not_required: no approval needed; approved: the owner just tapped Allow; temporary_grant: within a period the owner allowed earlier" },
     waited_seconds: { type: "integer", description: "How long this call waited for the owner's approval" },
@@ -130,13 +133,14 @@ const TOOLS = [
     description:
       "Get the current 2FA code for an account. query can be the account id, service name or account name (case-insensitive, partial match). " +
       "If several accounts match, the call fails and lists their ids; call again with one id. " +
-      "Returns code, expires_in (seconds left) and next_code. " +
-      "Some accounts need the owner's approval on their phone: then status is pending_approval; call again with the same arguments after retry_after_seconds.",
+      "Returns code, expires_in (seconds left) and, unless the owner approved just this one request, next_code. " +
+      "Some accounts need the owner's approval on their phone: then status is pending_approval; call again with the same arguments plus approval_id after retry_after_seconds.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Account id, service or account name, e.g. github, google" },
         reason: { type: "string", maxLength: 200, description: "Always pass this. Why you need the code, shown to the owner when approval is needed, e.g. \"log in to GitHub to merge PR 12\". Requests without a reason are harder for the owner to allow." },
+        approval_id: { type: "string", description: "Only when calling again after pending_approval: the approval_id from that result" },
         wait_seconds: { type: "integer", minimum: 0, maximum: 25, description: "How long to wait for the owner's approval before returning pending_approval (default 20)" },
         min_validity_seconds: { type: "integer", minimum: 0, maximum: 20, description: "Return a code valid for at least this many seconds, waiting for the next one if needed (default 0)" },
       },
@@ -144,7 +148,8 @@ const TOOLS = [
       additionalProperties: false,
     },
     outputSchema: CODE_SCHEMA,
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    // 不是唯讀：會通知擁有者、用掉一次核准、寫紀錄
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
 ];
 

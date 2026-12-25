@@ -36,6 +36,7 @@ export function SettingsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [changes, setChanges] = useState(0);
 
   const load = useCallback(async () => {
     const [p, s] = await Promise.all([
@@ -55,6 +56,7 @@ export function SettingsPage() {
       await fn();
       if (ok) toast.success(ok);
       await load();
+      setChanges((n) => n + 1);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -192,7 +194,7 @@ export function SettingsPage() {
           </Select>
         </Section>
 
-        {me?.role === "admin" && <AdminSection />}
+        {me?.role === "admin" && <AdminSection changes={changes} />}
         {me?.role === "admin" && (
           <Section icon={KeySquare} title={tb.keysTitle} desc={tb.keysDesc} collapsible>
             <KeysPanel />
@@ -266,7 +268,8 @@ function Section({ icon: Icon, title, desc, children, collapsible = false }: {
 interface AdminUser { id: string; display_name: string; role: string; disabled_at: number | null; passkeys: number; accounts: number }
 interface PendingInvite { id: string; kind: string; note: string | null; target_user_id: string | null; expires_at: number }
 
-function AdminSection() {
+/** changes：上面的設定每改一次就加 1。移除 Passkey、登出其他裝置會作廢還沒用的邀請，清單要重新讀 */
+function AdminSection({ changes }: { changes: number }) {
   const { me } = useMe();
   const t = useT(settingsMsgs);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -276,7 +279,7 @@ function AdminSection() {
 
   const [pending, setPending] = useState<PendingInvite[]>([]);
   const load = useCallback(() => api<{ users: AdminUser[]; invites: PendingInvite[] }>("GET", "/app-api/admin/users").then((r) => { setUsers(r.users); setPending(r.invites); }), []);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => {}); }, [load, changes]);
 
   const create = async (body: Record<string, unknown>, title: string) => {
     setBusy(title);
