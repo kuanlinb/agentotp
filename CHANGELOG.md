@@ -5,6 +5,76 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-26
+
+This release has two database migrations: 0007 adds a column, and 0008 allows one active connection per user and OAuth
+app. Where the same app was connected twice, 0008 keeps the newest connection and revokes the others. The previous version
+keeps working on the new schema.
+
+### Security
+- **An approval counts only for the request you saw.** Requests with different reasons used to share one approval, and
+  only the first reason was shown. Each reason now gets its own request. Agents can send `approval_id` when they call
+  again (REST and MCP): the retry then uses the answer to that request and no other, so a reworded reason still matches.
+- **Settings are checked at the moment a code is released.** Revoking a connection, removing an account from it, turning
+  on "Ask me first" or "always ask", and ending a "don't ask again" period now also apply to a request that is already
+  running.
+- The approval page always shows and answers the same request. Opening a second notification could leave the first
+  request on screen while the buttons answered the second.
+- Two changes made at the same moment no longer undo each other: saving one account setting cannot turn another one off,
+  and a "don't ask again" period cannot start from a request that was already cancelled.
+- A device that is signed out, or whose user is disabled, cannot finish a sign-in, passkey, connection, token, invite,
+  approval, share or loosened setting it had already started.
+- Recovery is one step: the link is used up, the new passkey added and the old devices removed together, or nothing
+  changes. Two links used at the same moment could leave a user without any passkey. Recovery links stop working when the
+  user is disabled, and cannot be made for a disabled user.
+- Connecting the same OAuth app twice at the same moment leaves one connection instead of two.
+- Removing a passkey, signing out other devices, using a recovery link and disabling a user now cancel unused
+  add-device links. A device you removed could use one to add a new passkey. A recovery also cancels the user's other
+  unused recovery links.
+- The same four actions, and taking the admin role away, now cancel the unused invite and recovery links that the user made
+  as an admin. A removed device or a former admin could still use them, also to add a new admin. If you invited someone
+  shortly before, send a new link.
+- "Don't ask again" ends when the account is removed from the connection, or when "Ask me first" or "always ask" is
+  turned back on. It used to come back.
+- Revoking a connection cancels its waiting requests, and an agent that was already waiting gets no code.
+- Denying a request also denies the other requests that connection has waiting for the same account, and ends a "don't
+  ask again" period for it. Identical requests sent at the same moment share one approval and one notification.
+- Disabling a user revokes their AI connections and "don't ask again" periods for good. They used to work again after
+  the user was enabled. Enabling a user who was disabled by an older version revokes them too.
+- `expires_days` must be a whole number from 0 to 3650, or left out. Text such as `30 days` used to create a token that
+  never expires.
+- Characters that people cannot see but an AI can read are removed from AI reasons and from new account, connection
+  and user names.
+
+### Added
+- After signing in with a recovery link, the app says once that the AI connections from before the recovery still work
+  and offers to revoke all of your AI connections.
+- The banner for a waiting request shows the agent's reason.
+- The activity log links each approved code to its approval.
+
+### Changed
+- `npm run deploy` stops when a migration fails, instead of deploying new code on the old schema. Only a first deploy,
+  where the database does not exist yet, continues.
+- An agent's `reason` can be at most 200 characters. A longer one is refused; it used to be cut.
+- `next_code` is left out when you approved just that one request. It is still there when no approval is needed or a
+  "don't ask again" period applies.
+- The MCP tool `get_2fa_code` is no longer marked read-only, because it can notify you and use up an approval. Some MCP
+  clients may now ask you before they call it.
+- Allowing a request with a "don't ask again" period also settles the other requests that connection has waiting for the
+  same account. They leave the list, and an agent still waiting gets its code.
+- Dependencies: Hono 4.13.28, exact versions for every runtime package, and two unused packages (`cn`, `next-themes`)
+  removed.
+
+### Fixed
+- Two passkeys removed at the same moment could leave you with none. Removing an unknown passkey is now a 404.
+- Malformed request bodies get a 400 instead of a server error.
+- One account without a usable name no longer stops the accounts after it in a Google Authenticator export.
+- The READMEs say which requests the activity log merges and how often access notifications are sent.
+- Settings and the threat model say that a removed device keeps getting notifications until you remove it under "Devices
+  that get notifications".
+- The READMEs said the push notification contains the agent's reason. It does not: tap it to see the reason.
+- The comparison with other tools is checked again and links its sources. SECURITY.md describes every way to update.
+
 ## [2.3.0] - 2026-12-07
 
 A round of first-time-user fixes: deploying, the first sign-in, adding a phone, connecting an AI and approving it.
@@ -199,6 +269,7 @@ Prepared for public release but not published; the public history starts at 2.2.
 - Push subscriptions are only removed on 404/410; other push errors are recorded instead of silently dropping devices.
 - Notification clicks only open same-origin URLs.
 
-[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/kuanlinb/agentotp/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/kuanlinb/agentotp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/kuanlinb/agentotp/releases/tag/v2.2.0

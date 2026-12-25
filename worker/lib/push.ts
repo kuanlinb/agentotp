@@ -13,14 +13,18 @@ export interface PushNote {
 /** 通知內容：固定文字，或依收件人語言產生文字的函式 */
 export type PushContent = PushNote | ((t: ReturnType<typeof pushText>) => PushNote);
 
+/** push_subs 的一列 */
+export interface PushSub { id: string; endpoint: string; p256dh: string; auth: string; failures: number; ua: string | null }
+
 export interface PushResult { id: string; ua: string | null; status: number | "error"; ok: boolean }
 
 /**
  * 推播給使用者所有已訂閱的裝置。
  * 只有推播服務明確回 404/410（訂閱已失效）才刪除；401/403 多半是伺服器設定（VAPID）問題，
  * 刪掉會讓所有 iPhone 悄悄消失，所以只記錄錯誤、保留訂閱。
+ * subs：改送給這幾台（復原時剛取消訂閱的舊裝置）。
  */
-export async function notifyUser(env: Env, userId: string, content: PushContent): Promise<PushResult[]> {
+export async function notifyUser(env: Env, userId: string, content: PushContent, subs?: PushSub[]): Promise<PushResult[]> {
   const vapid = await getVapid(env);
   if (!vapid) return [];
   let note: PushNote;
@@ -28,8 +32,7 @@ export async function notifyUser(env: Env, userId: string, content: PushContent)
     const u = await env.DB.prepare(`SELECT locale FROM users WHERE id = ?`).bind(userId).first<{ locale: string | null }>().catch(() => null);
     note = content(pushText(toLocale(u?.locale)));
   } else note = content;
-  const { results } = await env.DB.prepare(`SELECT * FROM push_subs WHERE user_id = ?`).bind(userId)
-    .all<{ id: string; endpoint: string; p256dh: string; auth: string; failures: number; ua: string | null }>();
+  const results = subs ?? (await env.DB.prepare(`SELECT * FROM push_subs WHERE user_id = ?`).bind(userId).all<PushSub>()).results;
   return Promise.all(results.map(async (s): Promise<PushResult> => {
     try {
       const payload = await buildPushPayload(

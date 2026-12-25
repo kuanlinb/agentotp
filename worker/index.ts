@@ -5,6 +5,7 @@ import type { Env } from "./env";
 import { HttpError, clientIp, now, randomId } from "./lib/util";
 import { secretConfigured } from "./lib/keys";
 import { dailyCounter, ipKey, loadActiveConnection, rateLimit } from "./lib/core";
+import { SCHEMA_PROBE } from "./lib/db";
 import { bearer, verifyApiToken, TOKEN_RE } from "./lib/tokens";
 import { handleMcp, handleRest, jsonRes } from "./routes/agent";
 import { auth } from "./routes/auth";
@@ -154,9 +155,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   // 健康檢查：給監控用，不寫 D1。schema 落後代表程式比資料庫新，要先跑 migration
   if (path === "/healthz") {
     await rateLimit(env, env.IP_RL, `health:${ipKey(clientIp(req))}`, 30);
-    // 讀最新 migration 加的欄位：忘了套用 migration 就會回報 behind
-    const schema = await env.DB.prepare(`SELECT (SELECT cred_id FROM sessions LIMIT 1) AS a, (SELECT accepted_at FROM shares LIMIT 1) AS b`)
-      .first().then(() => "ok", () => "behind");
+    // 忘了套用 migration 就會回報 behind
+    const schema = await env.DB.prepare(SCHEMA_PROBE).first().then(() => "ok", () => "behind");
     return jsonRes({ ok: schema === "ok", version: APP_VERSION, schema }, schema === "ok" ? 200 : 503);
   }
 

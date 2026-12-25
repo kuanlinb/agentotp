@@ -1,15 +1,16 @@
 // Passkey 註冊（邀請制）、登入、重新驗證、加新 Passkey
 import { Hono } from "hono";
 import {
-  generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
+  generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type VerifiedRegistrationResponse,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import type { Context } from "hono";
 import type { AppEnv } from "./session";
-import { clearSessionCookie, createSession, loadSession, requireSudo, requireUser } from "./session";
-import { HttpError, b64url, clientIp, now, randomBytes, randomId, reqMeta, sha256hex, timingSafeEqual } from "../lib/util";
+import { clearSessionCookie, dropOwnLinks, dropRecoveryLinks, loadSession, newSession, requireSudo, requireUser, writeSignedIn } from "./session";
+import { batchIf } from "../lib/db";
+import { HttpError, b64url, cleanText, clientIp, now, randomBytes, randomId, readJson, reqMeta, sha256hex, timingSafeEqual } from "../lib/util";
 import { audit, dailyCounter, ipKey, rateLimit } from "../lib/core";
-import { notifyUser } from "../lib/push";
+import { notifyUser, type PushSub } from "../lib/push";
 import { keyring } from "../lib/keys";
 import { passkeyName } from "../../shared/aaguid";
 
@@ -32,14 +33,27 @@ async function takeChallenge(c: Context<AppEnv>, id: string, purpose: string) {
   return { challenge: row.challenge, userId: row.user_id, data: JSON.parse(row.data || "null") };
 }
 
-async function findInvite(c: Context<AppEnv>, token: string) {
-  const inv = await c.env.DB.prepare(`SELECT * FROM invites WHERE token_hash = ?`).bind(await sha256hex(String(token || ""))).first<{
-    id: string; kind: "join" | "recovery"; role: "admin" | "user"; target_user_id: string | null; note: string | null;
-    expires_at: number; used_at: number | null;
+/** 還能用的邀請：沒用過、沒過期，要復原的使用者也沒被停用 */
+const OPEN_INVITE = `used_at IS NULL AND expires_at > ? AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = target_user_id AND u.disabled_at IS NOT NULL)`;
+
+async function findInvite(c: Context<AppEnv>, by: "id" | "token_hash", value: string) {
+  const inv = await c.env.DB.prepare(`SELECT *, ${OPEN_INVITE} AS open FROM invites WHERE ${by} = ?`).bind(now(), value).first<{
+    id: string; kind: "join" | "recovery"; role: "admin" | "user"; target_user_id: string | null; note: string | null; used_at: number | null; open: number;
   }>();
   if (inv?.used_at) throw new HttpError(400, "Invite already used", "invite_used");
-  if (!inv || inv.expires_at < now()) throw new HttpError(400, "Invite is invalid or expired", "invalid_invite");
+  if (!inv?.open) throw new HttpError(400, "Invite is invalid or expired", "invalid_invite");
   return inv;
+}
+const inviteByToken = async (c: Context<AppEnv>, token: string) => findInvite(c, "token_hash", await sha256hex(String(token || "")));
+
+/** 寫入剛驗證過的新 Passkey */
+function insertPasskey(c: Context<AppEnv>, userId: string, info: NonNullable<VerifiedRegistrationResponse["registrationInfo"]>, name: string | undefined) {
+  const cred = info.credential;
+  return c.env.DB.prepare(
+    `INSERT INTO passkeys (cred_id, user_id, public_key, counter, transports, device_type, backed_up, name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(cred.id, userId, isoBase64URL.fromBuffer(cred.publicKey), cred.counter, JSON.stringify(cred.transports ?? []),
+    info.credentialDeviceType, info.credentialBackedUp ? 1 : 0, passkeyName(name, info.aaguid), now());
 }
 
 const rpInfo = (c: Context<AppEnv>) => ({ rpID: c.env.RP_ID, rpName: c.env.RP_NAME, origin: c.env.ORIGIN });
@@ -78,12 +92,18 @@ async function checkLoginChallenge(c: Context<AppEnv>, id: string) {
 auth.get("/me", async (c) => {
   if (!(await loadSession(c))) return c.json({ user: null });
   const reauthAt = c.get("reauthAt");
-  return c.json({ user: c.get("user"), sudo_until: reauthAt ? reauthAt + 300 : null });
+  // 復原後的一次性提醒，只算復原前就有的連線：之後在新裝置上建立的不是舊裝置留下的。
+  // 查不到（例如還沒套用 migration）就不提醒，不能讓人登不進來
+  const notice = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM connections WHERE user_id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)
+       AND created_at <= (SELECT recovery_notice_at FROM users WHERE id = ?1)`,
+  ).bind(c.get("user").id, now()).first<{ n: number }>().catch(() => null);
+  return c.json({ user: c.get("user"), sudo_until: reauthAt ? reauthAt + 300 : null, recovery_notice: notice?.n ? { connections: notice.n } : null });
 });
 
 auth.post("/invite/check", async (c) => {
-  const { token } = await c.req.json<{ token: string }>();
-  const inv = await findInvite(c, token);
+  const { token } = await readJson<{ token: string }>(c.req);
+  const inv = await inviteByToken(c, token);
   let name: string | null = null;
   if (inv.target_user_id) {
     name = (await c.env.DB.prepare(`SELECT display_name FROM users WHERE id = ?`).bind(inv.target_user_id).first<{ display_name: string }>())?.display_name ?? null;
@@ -92,8 +112,8 @@ auth.post("/invite/check", async (c) => {
 });
 
 auth.post("/register/options", async (c) => {
-  const body = await c.req.json<{ token: string; display_name?: string }>();
-  const inv = await findInvite(c, body.token);
+  const body = await readJson<{ token: string; display_name?: string }>(c.req);
+  const inv = await inviteByToken(c, body.token);
   const { rpID, rpName } = rpInfo(c);
   let userId: string, displayName: string;
   let exclude: { id: string; transports?: string[] }[] = [];
@@ -105,7 +125,7 @@ auth.post("/register/options", async (c) => {
     const { results } = await c.env.DB.prepare(`SELECT cred_id, transports FROM passkeys WHERE user_id = ?`).bind(userId).all<{ cred_id: string; transports: string | null }>();
     exclude = results.map((r) => ({ id: r.cred_id, transports: r.transports ? JSON.parse(r.transports) : undefined }));
   } else {
-    displayName = String(body.display_name || "").trim().slice(0, 40);
+    displayName = cleanText(String(body.display_name || ""), 40);
     if (!displayName) throw new HttpError(400, "Name is required", "invalid_name");
     userId = randomId();
   }
@@ -119,7 +139,7 @@ auth.post("/register/options", async (c) => {
 });
 
 auth.post("/register/verify", async (c) => {
-  const body = await c.req.json<{ challengeId: string; response: any; passkey_name?: string }>();
+  const body = await readJson<{ challengeId: string; response: any; passkey_name?: string }>(c.req);
   const ch = await takeChallenge(c, body.challengeId, "register");
   const { rpID, origin } = rpInfo(c);
   const v = await verifyRegistrationResponse({
@@ -127,49 +147,48 @@ auth.post("/register/verify", async (c) => {
     requireUserVerification: true,
   }).catch(() => null);
   if (!v?.verified) throw new HttpError(400, "Passkey verification failed", "verification_failed");
-  const inv = await c.env.DB.prepare(`SELECT * FROM invites WHERE id = ?`).bind(ch.data.inviteId).first<{
-    id: string; kind: string; role: string; target_user_id: string | null;
-  }>();
-  if (!inv) throw new HttpError(400, "Invite not found", "invalid_invite");
+  const inv = await findInvite(c, "id", ch.data.inviteId);
   const t = now();
-  const cred = v.registrationInfo.credential;
   const userId = ch.userId!;
-  const stmts = [
-    // 先把邀請標成已使用；若已被用掉，這批次就失敗
-    c.env.DB.prepare(`UPDATE invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?`).bind(t, inv.id, t),
-  ];
-  if (inv.kind === "join") {
-    stmts.push(c.env.DB.prepare(`INSERT INTO users (id, display_name, role, created_at) VALUES (?, ?, ?, ?)`)
-      .bind(userId, ch.data.displayName, inv.role, t));
+  const credId = v.registrationInfo.credential.id;
+  const session = await newSession(c, userId, credId);
+  const recovery = inv.kind === "recovery";
+  // 用掉邀請、建立 Passkey、清掉舊裝置和登入是同一個寫入：邀請剛好被用掉或作廢時，什麼都不會留下
+  const res = await batchIf(c.env, [`EXISTS (SELECT 1 FROM invites WHERE id = ? AND ${OPEN_INVITE})`, inv.id, t], [
+    // 復原：舊裝置一律失效（登出、移除其他 Passkey、取消推播），遺失的手機不能再登入也不再收到通知
+    ...(recovery ? [
+      c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ? RETURNING *`).bind(userId),
+      c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`).bind(t, userId),
+      c.env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ? AND cred_id != ?`).bind(userId, credId),
+    ] : [
+      c.env.DB.prepare(`INSERT INTO users (id, display_name, role, created_at) VALUES (?, ?, ?, ?)`).bind(userId, ch.data.displayName, inv.role, t),
+    ]),
+    c.env.DB.prepare(`UPDATE invites SET used_at = ? WHERE id = ?`).bind(t, inv.id),
+    // 舊裝置建立的連結、其他還沒用的復原連結也作廢
+    ...(recovery ? [...dropOwnLinks(c.env, userId), dropRecoveryLinks(c.env, userId)] : []),
+    insertPasskey(c, userId, v.registrationInfo, body.passkey_name),
+    session.insert,
+  ]);
+  if (!res) {
+    await findInvite(c, "id", inv.id);
+    throw new HttpError(400, "Invite is invalid or expired", "invalid_invite");
   }
-  stmts.push(c.env.DB.prepare(
-    `INSERT INTO passkeys (cred_id, user_id, public_key, counter, transports, device_type, backed_up, name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(cred.id, userId, isoBase64URL.fromBuffer(cred.publicKey), cred.counter, JSON.stringify(cred.transports ?? []),
-    v.registrationInfo.credentialDeviceType, v.registrationInfo.credentialBackedUp ? 1 : 0,
-    passkeyName(body.passkey_name, v.registrationInfo.aaguid), t));
-  const res = await c.env.DB.batch(stmts);
-  if (res[0].meta.changes !== 1) {
-    // 邀請在這中間被用掉了：把剛加的資料撤掉
-    await c.env.DB.prepare(`DELETE FROM passkeys WHERE cred_id = ?`).bind(cred.id).run();
-    if (inv.kind === "join") await c.env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(userId).run();
-    throw new HttpError(400, "Invite already used", "invite_used");
+  if (recovery) {
+    // AI 連線照常運作（不然無人看管的 agent 會停擺），登入後提醒一次要不要撤銷。舊裝置已經登出，不會再有新的連線；
+    // 時間取到最後一個連線為止，之後建立的一定更晚（見 connectionTime）。少了這個欄位也要能復原，所以不放在上面那個寫入裡
+    await c.env.DB.prepare(`UPDATE users SET recovery_notice_at = MAX(?1, COALESCE((SELECT MAX(created_at) FROM connections WHERE user_id = ?2), 0)) WHERE id = ?2`)
+      .bind(now(), userId).run().catch((e: Error) => console.error("recovery notice failed", e.message));
   }
   await audit(c.env, {
-    actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: inv.kind === "join" ? "user.join" : "passkey.recovery",
+    actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: recovery ? "passkey.recovery" : "user.join",
     outcome: "ok", ...reqMeta(c.req.raw),
   });
-  if (inv.kind === "recovery") {
-    // 先通知舊裝置（刪掉推播之後就沒有裝置收得到）：被別人用復原連結接管時，本人至少會知道
-    await notifyUser(c.env, userId, (tx) => ({ ...tx.recoveryPasskey(), url: "/settings" })).catch((e: Error) => console.error("recovery notify failed", e.message));
-    // 復原：舊裝置一律失效（登出、移除其他 Passkey、取消推播），遺失的手機不能再登入也不再收到通知
-    await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`).bind(t, userId),
-      c.env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ? AND cred_id != ?`).bind(userId, cred.id),
-      c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ?`).bind(userId),
-    ]);
+  if (recovery) {
+    // 通知剛取消推播的舊裝置：被別人用復原連結接管時，本人至少會知道
+    await notifyUser(c.env, userId, (tx) => ({ ...tx.recoveryPasskey(), url: "/settings" }), res[0].results as unknown as PushSub[])
+      .catch((e: Error) => console.error("recovery notify failed", e.message));
   }
-  await createSession(c, userId, cred.id);
+  session.setCookie();
   return c.json({ ok: true });
 });
 
@@ -178,12 +197,14 @@ auth.post("/login/options", async (c) => {
   return c.json({ challengeId: await signLoginChallenge(c, options.challenge), options });
 });
 
+const unknownCredential = () => new HttpError(400, "Unknown passkey or disabled account", "unknown_credential");
+
 async function verifyAssertion(c: Context<AppEnv>, ch: { challenge: string }, response: any, mustBeUser?: string) {
   const credId = String(response?.id || "");
   const pk = await c.env.DB.prepare(
     `SELECT p.*, u.disabled_at FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.cred_id = ?`,
   ).bind(credId).first<{ cred_id: string; user_id: string; public_key: string; counter: number; transports: string | null; disabled_at: number | null }>();
-  if (!pk || pk.disabled_at) throw new HttpError(400, "Unknown passkey or disabled account", "unknown_credential");
+  if (!pk || pk.disabled_at) throw unknownCredential();
   if (mustBeUser && pk.user_id !== mustBeUser) throw new HttpError(400, "Passkey belongs to another user", "wrong_user");
   const v = await verifyAuthenticationResponse({
     response, expectedChallenge: ch.challenge, expectedOrigin: c.env.ORIGIN, expectedRPID: c.env.RP_ID,
@@ -200,7 +221,7 @@ async function verifyAssertion(c: Context<AppEnv>, ch: { challenge: string }, re
 }
 
 auth.post("/login/verify", async (c) => {
-  const body = await c.req.json<{ challengeId: string; response: any }>();
+  const body = await readJson<{ challengeId: string; response: any }>(c.req);
   const ch = await checkLoginChallenge(c, body.challengeId);
   let userId: string;
   try {
@@ -214,7 +235,9 @@ auth.post("/login/verify", async (c) => {
   const ins = await c.env.DB.prepare(`INSERT OR IGNORE INTO challenges (id, purpose, user_id, challenge, data, expires_at) VALUES (?, 'used-login', ?, '', NULL, ?)`)
     .bind(ch.sig, userId, ch.exp).run();
   if (ins.meta.changes !== 1) throw new HttpError(400, "Challenge already used", "challenge_reused");
-  await createSession(c, userId, String(body.response.id));
+  const session = await newSession(c, userId, String(body.response.id));
+  if ((await session.insert.run()).meta.changes !== 1) throw unknownCredential();
+  session.setCookie();
   await audit(c.env, { actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: "login", outcome: "ok", ...reqMeta(c.req.raw) });
   return c.json({ ok: true });
 });
@@ -241,12 +264,16 @@ auth.post("/sudo/options", requireUser, async (c) => {
 });
 
 auth.post("/sudo/verify", requireUser, async (c) => {
-  const body = await c.req.json<{ challengeId: string; response: any }>();
+  const body = await readJson<{ challengeId: string; response: any }>(c.req);
   const ch = await takeChallenge(c, body.challengeId, "sudo");
   const user = c.get("user");
   if (ch.userId !== user.id) throw new HttpError(400, "Challenge belongs to another user", "wrong_user");
   await verifyAssertion(c, ch, body.response, user.id);
-  await c.env.DB.prepare(`UPDATE sessions SET reauth_at = ? WHERE id_hash = ?`).bind(now(), c.get("sessionHash")).run();
+  // 確認的途中這把 Passkey 剛好被移除，就不算確認過
+  const r = await c.env.DB.prepare(
+    `UPDATE sessions SET reauth_at = ? WHERE id_hash = ? AND EXISTS (SELECT 1 FROM passkeys WHERE cred_id = ? AND user_id = ?)`,
+  ).bind(now(), c.get("sessionHash"), String(body.response.id), user.id).run();
+  if (r.meta.changes !== 1) throw unknownCredential();
   return c.json({ ok: true, sudo_until: now() + 300 });
 });
 
@@ -268,7 +295,7 @@ auth.post("/passkey/options", requireUser, async (c) => {
 
 auth.post("/passkey/verify", requireUser, async (c) => {
   requireSudo(c);
-  const body = await c.req.json<{ challengeId: string; response: any; passkey_name?: string }>();
+  const body = await readJson<{ challengeId: string; response: any; passkey_name?: string }>(c.req);
   const ch = await takeChallenge(c, body.challengeId, "addkey");
   const user = c.get("user");
   if (ch.userId !== user.id) throw new HttpError(400, "Challenge belongs to another user", "wrong_user");
@@ -277,13 +304,7 @@ auth.post("/passkey/verify", requireUser, async (c) => {
     requireUserVerification: true,
   }).catch(() => null);
   if (!v?.verified) throw new HttpError(400, "Passkey verification failed", "verification_failed");
-  const cred = v.registrationInfo.credential;
-  await c.env.DB.prepare(
-    `INSERT INTO passkeys (cred_id, user_id, public_key, counter, transports, device_type, backed_up, name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(cred.id, user.id, isoBase64URL.fromBuffer(cred.publicKey), cred.counter, JSON.stringify(cred.transports ?? []),
-    v.registrationInfo.credentialDeviceType, v.registrationInfo.credentialBackedUp ? 1 : 0,
-    passkeyName(body.passkey_name, v.registrationInfo.aaguid), now()).run();
+  await writeSignedIn(c, [insertPasskey(c, user.id, v.registrationInfo, body.passkey_name)]);
   await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "passkey.add", outcome: "ok", ...reqMeta(c.req.raw) });
   return c.json({ ok: true });
 });
@@ -300,7 +321,7 @@ auth.post("/device-link", requireUser, async (c) => {
   const user = c.get("user");
   if (!(await dailyCounter(c.env, `devlink:${user.id}`, 20))) throw new HttpError(429, "Daily limit for add-device links reached", "device_link_limit");
   const token = b64url(randomBytes(24));
-  await c.env.DB.batch([
+  await writeSignedIn(c, [
     c.env.DB.prepare(`DELETE FROM challenges WHERE purpose = 'device-link' AND user_id = ?`).bind(user.id),
     c.env.DB.prepare(`INSERT INTO challenges (id, purpose, user_id, challenge, data, expires_at) VALUES (?, 'device-link', ?, '', NULL, ?)`)
       .bind(await sha256hex(token), user.id, now() + DEVICE_LINK_TTL),
@@ -330,13 +351,13 @@ async function findDeviceLink(c: Context<AppEnv>, token: unknown) {
 }
 
 auth.post("/device-link/check", async (c) => {
-  const { token } = await c.req.json<{ token?: string }>().catch(() => ({ token: "" }));
+  const { token } = await readJson<{ token?: string }>(c.req).catch(() => ({ token: "" }));
   const link = await findDeviceLink(c, token);
   return c.json({ display_name: link.display_name, expires_at: link.expires_at });
 });
 
 auth.post("/device-link/options", async (c) => {
-  const { token } = await c.req.json<{ token?: string }>().catch(() => ({ token: "" }));
+  const { token } = await readJson<{ token?: string }>(c.req).catch(() => ({ token: "" }));
   const link = await findDeviceLink(c, token);
   const { results } = await c.env.DB.prepare(`SELECT cred_id, transports FROM passkeys WHERE user_id = ?`).bind(link.user_id).all<{ cred_id: string; transports: string | null }>();
   const options = await generateRegistrationOptions({
@@ -350,31 +371,29 @@ auth.post("/device-link/options", async (c) => {
 });
 
 auth.post("/device-link/verify", async (c) => {
-  const body = await c.req.json<{ challengeId: string; response: any; passkey_name?: string }>();
+  const body = await readJson<{ challengeId: string; response: any; passkey_name?: string }>(c.req);
   const ch = await takeChallenge(c, body.challengeId, "devreg");
   const v = await verifyRegistrationResponse({
     response: body.response, expectedChallenge: ch.challenge, expectedOrigin: c.env.ORIGIN, expectedRPID: c.env.RP_ID,
     requireUserVerification: true,
   }).catch(() => null);
   if (!v?.verified) throw new HttpError(400, "Passkey verification failed", "verification_failed");
-  // 用掉連結：只有一個請求刪得到它；再確認使用者沒有在這中間被停用
-  const used = await c.env.DB.prepare(
-    `DELETE FROM challenges WHERE id = ? AND purpose = 'device-link' AND user_id = ? AND expires_at >= ? RETURNING user_id`,
-  ).bind(String(ch.data?.linkId || ""), ch.userId, now()).first<{ user_id: string }>();
-  if (!used) throw badDeviceLink();
-  const userId = used.user_id;
-  const u = await c.env.DB.prepare(`SELECT disabled_at FROM users WHERE id = ?`).bind(userId).first<{ disabled_at: number | null }>();
-  if (!u || u.disabled_at) throw badDeviceLink();
-  const cred = v.registrationInfo.credential;
-  await c.env.DB.prepare(
-    `INSERT INTO passkeys (cred_id, user_id, public_key, counter, transports, device_type, backed_up, name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(cred.id, userId, isoBase64URL.fromBuffer(cred.publicKey), cred.counter, JSON.stringify(cred.transports ?? []),
-    v.registrationInfo.credentialDeviceType, v.registrationInfo.credentialBackedUp ? 1 : 0,
-    passkeyName(body.passkey_name, v.registrationInfo.aaguid), now()).run();
+  const userId = ch.userId!;
+  const linkId = String(ch.data?.linkId || "");
+  const session = await newSession(c, userId, v.registrationInfo.credential.id);
+  // 用掉連結、加 Passkey 和登入是同一個寫入：連結已經用過或作廢、使用者被停用，就什麼都不加
+  const res = await batchIf(c.env, [
+    `EXISTS (SELECT 1 FROM challenges ch JOIN users u ON u.id = ch.user_id
+      WHERE ch.id = ? AND ch.purpose = 'device-link' AND ch.user_id = ? AND ch.expires_at >= ? AND u.disabled_at IS NULL)`, linkId, userId, now(),
+  ], [
+    c.env.DB.prepare(`DELETE FROM challenges WHERE id = ?`).bind(linkId),
+    insertPasskey(c, userId, v.registrationInfo, body.passkey_name),
+    session.insert,
+  ]);
+  if (!res) throw badDeviceLink();
   await audit(c.env, { actor_user_id: userId, owner_user_id: userId, actor_type: "user", event: "passkey.device_link", outcome: "ok", ...reqMeta(c.req.raw) });
   // 其他裝置收到通知：連結被別人拿去用時，本人會知道
   await notifyUser(c.env, userId, (tx) => ({ ...tx.deviceLinkPasskey(), url: "/settings" })).catch((e: Error) => console.error("device link notify failed", e.message));
-  await createSession(c, userId, cred.id);
+  session.setCookie();
   return c.json({ ok: true });
 });

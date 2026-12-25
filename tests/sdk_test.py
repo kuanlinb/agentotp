@@ -22,6 +22,8 @@ async def main():
             check("SDK initialize", init.server_info.name == "agentotp", init.protocol_version)
             tools = (await s.list_tools()).tools
             check("SDK tools/list", {t.name for t in tools} == {"list_2fa_accounts", "get_2fa_code"})
+            code_tool = next(t for t in tools if t.name == "get_2fa_code")
+            check("SDK get_2fa_code is not read-only", code_tool.annotations.read_only_hint is False)
             lst = await s.call_tool("list_2fa_accounts", {})
             names = {a["issuer"] for a in lst.structured_content["accounts"]}
             check("SDK list (scope all)", {"GitHub", "Exotic", "Dropbox"} <= names, ",".join(sorted(names)))

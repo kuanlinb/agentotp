@@ -3,9 +3,9 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AccountRow, Env } from "../env";
 import type { AppEnv } from "./session";
-import { hasSudo, requireAdmin, requireSudo, requireUser } from "./session";
-import { HttpError, b64url, now, randomBytes, randomId, reqMeta, sha256hex, userAgent } from "../lib/util";
-import { SHARED_ACCESS_EVENTS, audit, computeCode, connectionAccounts, dailyCounter, visibleAccounts } from "../lib/core";
+import { dropInvites, dropOwnLinks, dropRecoveryLinks, hasSudo, requireAdmin, requireSudo, requireUser, writeSignedIn } from "./session";
+import { HttpError, b64url, cleanText, now, randomBytes, randomId, readJson, reqMeta, sha256hex, userAgent } from "../lib/util";
+import { IN_CONNECTION_SCOPE, SHARED_ACCESS_EVENTS, VISIBLE_TO_CONNECTION, audit, computeCode, dailyCounter, dropApprovals, visibleAccounts } from "../lib/core";
 import type { Connection } from "../env";
 import { currentKeyVersion, encryptSecret, decryptSecret } from "../lib/crypto";
 import { toOtpauth } from "../../shared/backup";
@@ -19,6 +19,8 @@ import { getVapid } from "../lib/vapid";
 import { notifyUser } from "../lib/push";
 import { OtpError, parseAnyUri, validateParams, type OtpParams } from "../../shared/otp";
 import { authorizationErrorRedirect } from "@cloudflare/workers-oauth-provider";
+
+const reauthRequired = () => new HttpError(403, "Re-authentication required", "reauth_required");
 
 export const app = new Hono<AppEnv>();
 app.use("*", requireUser);
@@ -77,7 +79,7 @@ app.get("/vault", async (c) => {
 /** 只列帳號、不算驗證碼（選帳號用，省 CPU） */
 // 介面語言：推播通知用這個語言
 app.patch("/me", async (c) => {
-  const { locale } = await c.req.json<{ locale?: string }>();
+  const { locale } = await readJson<{ locale?: string }>(c.req);
   if (locale !== "en" && locale !== "zh-Hant") throw new HttpError(400, "locale must be en or zh-Hant", "invalid_locale");
   await c.env.DB.prepare(`UPDATE users SET locale = ? WHERE id = ?`).bind(locale, c.get("user").id).run();
   return c.json({ ok: true });
@@ -117,19 +119,38 @@ function optionalBool(v: unknown, name: string): boolean | undefined {
   return v;
 }
 
+/** 要寫進資料庫的開關：1、0，沒送就是 null（不改） */
+const asInt = (v: boolean | undefined) => (v === undefined ? null : Number(v));
+
+/** 選填的字串清單（帳號 id、otpauth 網址） */
+function optionalStrings(v: unknown, name: string): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new HttpError(400, `${name} must be a list of strings`, "bad_request");
+  return v;
+}
+
 const otpFailure = (e: unknown) => ({ code: e instanceof OtpError ? e.code : "invalid_uri", message: (e as Error).message });
 
 app.post("/accounts", async (c) => {
   const user = c.get("user");
-  const body = await c.req.json<{ uris?: string[]; manual?: Partial<OtpParams> }>();
+  const body = await readJson<{ uris?: unknown; manual?: Partial<OtpParams> }>(c.req);
   const failed: { code: string; message: string }[] = [];
   const skipped: string[] = [];
-  const inputs = (body.uris || []).slice(0, 50);
+  const inputs = (optionalStrings(body.uris, "uris") || []).slice(0, 50);
   const params: OtpParams[] = [];
+  // 名稱會給 AI 看到（分享的帳號也會給對方的 AI 看到），所以不收看不見的字元
+  const add = (p: OtpParams) => {
+    const issuer = cleanText(p.issuer, 100), label = cleanText(p.label, 200);
+    if (!issuer && !label) throw new OtpError("missing_name", "A service name or account name is required");
+    params.push({ ...p, issuer, label });
+  };
   for (const raw of inputs) {
     try {
-      const r = parseAnyUri(String(raw));
-      params.push(...r.accounts);
+      const r = parseAnyUri(raw);
+      // 一次匯出裡有一筆名稱不能用，不影響其他筆
+      for (const p of r.accounts) {
+        try { add(p); } catch (e) { failed.push(otpFailure(e)); }
+      }
       skipped.push(...r.skipped);
     } catch (e) {
       failed.push(otpFailure(e));
@@ -138,7 +159,7 @@ app.post("/accounts", async (c) => {
   if (body.manual) {
     try {
       const m = body.manual;
-      params.push(validateParams({
+      add(validateParams({
         issuer: String(m.issuer || ""), label: String(m.label || ""), secret: String(m.secret || ""),
         algorithm: (m.algorithm || "SHA1") as OtpParams["algorithm"], digits: Number(m.digits || 6), period: Number(m.period || 30),
       }));
@@ -198,23 +219,38 @@ app.post("/accounts/:id/copied", async (c) => {
 
 app.patch("/accounts/:id", async (c) => {
   const a = await ownAccount(c, c.req.param("id"));
-  const body = await c.req.json<{ issuer?: string; label?: string; require_approval?: unknown; notify_access?: unknown }>();
+  const body = await readJson<{ issuer?: string; label?: string; require_approval?: unknown; notify_access?: unknown }>(c.req);
   const reqIn = optionalBool(body.require_approval, "require_approval");
   const notifyIn = optionalBool(body.notify_access, "notify_access");
-  // 關掉審核或取碼通知都是放寬保護，要重新驗證
-  if ((reqIn === false && a.require_approval) || (notifyIn === false && a.notify_access)) requireSudo(c);
-  const issuer = body.issuer !== undefined ? String(body.issuer).trim().slice(0, 100) : a.issuer;
-  const label = body.label !== undefined ? String(body.label).trim().slice(0, 200) : a.label;
+  // 只整理真的改過的名稱：舊資料原樣送回來時不算改名
+  const rename = (v: string | undefined, old: string, max: number) => (v === undefined || String(v).trim().slice(0, max) === old ? null : cleanText(String(v), max));
+  const issuer = rename(body.issuer, a.issuer, 100);
+  const label = rename(body.label, a.label, 200);
   // 改名也要重新驗證：審核通知只顯示名稱，偷到登入狀態的人不能把「銀行」改成「測試帳號」騙你按允許
-  if (issuer !== a.issuer || label !== a.label) requireSudo(c);
-  if (!issuer) throw new HttpError(400, "Service name is required", "empty_issuer");
-  const req = reqIn !== undefined ? (reqIn ? 1 : 0) : a.require_approval;
-  const notify = notifyIn !== undefined ? (notifyIn ? 1 : 0) : a.notify_access;
-  await c.env.DB.prepare(`UPDATE accounts SET issuer = ?, label = ?, require_approval = ?, notify_access = ?, updated_at = ? WHERE id = ?`)
-    .bind(issuer, label, req, notify, now(), a.id).run();
+  if (issuer !== null || label !== null) requireSudo(c);
+  if (issuer === "") throw new HttpError(400, "Service name is required", "empty_issuer");
+  const req = asInt(reqIn), notify = asInt(notifyIn);
+  // 只改有送來的欄位，條件看寫入那一刻的設定：同時送來的另一個修改不會被蓋掉。
+  // 關掉審核或取碼通知都是放寬保護，要重新驗證過
+  const res = await writeSignedIn(c, [
+    // 重新打開「先問我」：以前給過的「不用再問」不能跟著復活
+    ...(req ? dropApprovals(c.env, "account_id = ? AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND require_approval = 0)", a.id, a.id) : []),
+    c.env.DB.prepare(
+      `UPDATE accounts SET issuer = coalesce(?, issuer), label = coalesce(?, label), require_approval = coalesce(?, require_approval),
+         notify_access = coalesce(?, notify_access), updated_at = ? WHERE id = ? RETURNING require_approval, notify_access`,
+    ).bind(issuer, label, req, notify, now(), a.id),
+  ], [
+    `EXISTS (SELECT 1 FROM accounts WHERE id = ? AND owner_id = ? AND (? OR ((? IS NOT 0 OR require_approval = 0) AND (? IS NOT 0 OR notify_access = 0))))`,
+    a.id, a.owner_id, hasSudo(c), req, notify,
+  ]);
+  if (!res) {
+    await ownAccount(c, a.id);
+    throw reauthRequired();
+  }
+  const set = res.at(-1)!.results[0] as { require_approval: number; notify_access: number };
   await audit(c.env, {
     actor_user_id: a.owner_id, owner_user_id: a.owner_id, actor_type: "user", account_id: a.id, event: "account.update", outcome: "ok",
-    ...reqInfo(c), detail: { require_approval: !!req, notify_access: !!notify },
+    ...reqInfo(c), detail: { require_approval: !!set.require_approval, notify_access: !!set.notify_access },
   });
   return c.json({ ok: true });
 });
@@ -272,7 +308,7 @@ app.get("/users", async (c) => {
 app.post("/accounts/:id/shares", async (c) => {
   requireSudo(c);
   const a = await ownAccount(c, c.req.param("id"));
-  const { user_id } = await c.req.json<{ user_id: string }>();
+  const { user_id } = await readJson<{ user_id: string }>(c.req);
   const target = await c.env.DB.prepare(`SELECT id, display_name FROM users WHERE id = ? AND disabled_at IS NULL`).bind(String(user_id)).first<{ id: string; display_name: string }>();
   if (!target || target.id === a.owner_id) throw new HttpError(400, "User not found", "invalid_user");
   // 已接受的最多 100 個；還沒接受的邀請另外最多 20 個，別人塞滿邀請也不會讓你收不到真正的分享
@@ -282,8 +318,10 @@ app.post("/accounts/:id/shares", async (c) => {
   if ((received?.accepted ?? 0) >= 100) throw new HttpError(400, "This user has reached the share limit (100)", "share_limit");
   if ((received?.pending ?? 0) >= 20) throw new HttpError(400, "This user has too many pending share invitations (20)", "share_pending_limit");
   // 對方接受前不生效（accepted_at 是 NULL）：不會出現在對方的保險箱，也不會留下對方開 App 的紀錄
-  const r = await c.env.DB.prepare(`INSERT OR IGNORE INTO shares (account_id, grantee_id, created_at) VALUES (?, ?, ?)`).bind(a.id, target.id, now()).run();
-  if (r.meta.changes) {
+  const res = await writeSignedIn(c, [
+    c.env.DB.prepare(`INSERT OR IGNORE INTO shares (account_id, grantee_id, created_at) VALUES (?, ?, ?)`).bind(a.id, target.id, now()),
+  ]);
+  if (res[0].meta.changes) {
     // 每人每天最多送出 30 個分享邀請（分享、取消、再分享不能拿來一直推播給對方）
     if (!(await dailyCounter(c.env, `share:${a.owner_id}`, 30))) {
       await c.env.DB.prepare(`DELETE FROM shares WHERE account_id = ? AND grantee_id = ? AND accepted_at IS NULL`).bind(a.id, target.id).run();
@@ -301,11 +339,12 @@ app.post("/accounts/:id/shares/accept", async (c) => {
   requireSudo(c);
   const user = c.get("user");
   const id = c.req.param("id");
-  const r = await c.env.DB.prepare(
+  const res = await writeSignedIn(c, [c.env.DB.prepare(
     `UPDATE shares SET accepted_at = ? WHERE account_id = ? AND grantee_id = ? AND accepted_at IS NULL
        AND EXISTS (SELECT 1 FROM accounts a JOIN users u ON u.id = a.owner_id WHERE a.id = shares.account_id AND u.disabled_at IS NULL)
      RETURNING (SELECT owner_id FROM accounts WHERE id = shares.account_id) AS owner_id`,
-  ).bind(now(), id, user.id).first<{ owner_id: string }>();
+  ).bind(now(), id, user.id)]);
+  const r = res[0].results[0] as { owner_id: string } | undefined;
   if (!r) throw new HttpError(404, "Share invitation not found", "share_not_found");
   await audit(c.env, { actor_user_id: user.id, owner_user_id: r.owner_id, actor_type: "user", account_id: id, event: "share.accept", outcome: "ok", ...reqInfo(c) });
   return c.json({ ok: true });
@@ -324,10 +363,8 @@ app.delete("/accounts/:id/shares/:uid", async (c) => {
     c.env.DB.prepare(`DELETE FROM shares WHERE account_id = ? AND grantee_id = ?`).bind(id, uid),
     // 對方的連線也一併失去這個帳號
     c.env.DB.prepare(`DELETE FROM connection_accounts WHERE account_id = ? AND connection_id IN (SELECT id FROM connections WHERE user_id = ?)`).bind(id, uid),
-    // 「一段時間內不用再問」的授權也撤銷：之後重新分享時，對方的 AI 要重新經過審核
-    c.env.DB.prepare(`UPDATE approval_grants SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND connection_id IN (SELECT id FROM connections WHERE user_id = ?)`).bind(now(), id, uid),
-    // 還沒用掉的核准也作廢
-    c.env.DB.prepare(`UPDATE approvals SET status = 'expired' WHERE account_id = ? AND status IN ('pending', 'approved') AND connection_id IN (SELECT id FROM connections WHERE user_id = ?)`).bind(id, uid),
+    // 「一段時間內不用再問」和還沒用掉的核准也作廢：之後重新分享時，對方的 AI 要重新經過審核
+    ...dropApprovals(c.env, "account_id = ? AND connection_id IN (SELECT id FROM connections WHERE user_id = ?)", id, uid),
   ]);
   await audit(c.env, { actor_user_id: user.id, owner_user_id: a.owner_id, actor_type: "user", account_id: id, event: "account.unshare", outcome: "ok", ...reqInfo(c) });
   return c.json({ ok: true });
@@ -382,62 +419,96 @@ async function assertScope(env: Env, userId: string, all: boolean, ids: string[]
   return chosen;
 }
 
-/** 調整後的範圍若包含目前連不到的帳號，就算擴大，需要重新驗證 */
-async function widensScope(env: Env, userId: string, conn: Connection, all: boolean, ids: string[]) {
-  const current = new Set((await connectionAccounts(env, conn)).map((a) => a.id));
-  const visible = await visibleAccounts(env, userId);
-  const next = visible.filter((a) => (all && a.owner_id === userId) || ids.includes(a.id)).map((a) => a.id);
-  return next.some((id) => !current.has(id));
-}
+/** 把帳號放進連線的範圍（batch 用的敘述）。寫入的那一刻還看得到的才放：剛被取消分享的不會進來 */
+const addAccounts = (env: Env, connectionId: string, ids: string[]) => env.DB.prepare(
+  `INSERT INTO connection_accounts (connection_id, account_id)
+   SELECT c.id, a.id FROM connections c JOIN accounts a JOIN users o ON o.id = a.owner_id
+    WHERE c.id = ? AND a.id IN (SELECT value FROM json_each(?)) AND ${VISIBLE_TO_CONNECTION}`,
+).bind(connectionId, JSON.stringify(ids));
 
-async function setConnectionAccounts(env: Env, userId: string, connectionId: string, all: boolean, ids: string[]) {
-  const chosen = await assertScope(env, userId, all, ids);
-  await env.DB.batch([
-    env.DB.prepare(`UPDATE connections SET scope_all = ? WHERE id = ?`).bind(all ? 1 : 0, connectionId),
-    env.DB.prepare(`DELETE FROM connection_accounts WHERE connection_id = ?`).bind(connectionId),
-    ...chosen.map((id) => env.DB.prepare(`INSERT INTO connection_accounts (connection_id, account_id) VALUES (?, ?)`).bind(connectionId, id)),
-  ]);
+/** 新連線的建立時間：一定晚於上一次復原，復原提醒才不會把之後建立的也算進去（時間只記到秒） */
+async function connectionTime(env: Env, userId: string) {
+  const u = await env.DB.prepare(`SELECT recovery_notice_at AS t FROM users WHERE id = ?`).bind(userId).first<{ t: number | null }>().catch(() => null);
+  return Math.max(now(), (u?.t ?? 0) + 1);
 }
 
 app.post("/connections", async (c) => {
   requireSudo(c);
   const user = c.get("user");
-  const body = await c.req.json<{ name: string; all?: boolean; account_ids?: string[]; expires_days?: number }>();
-  const name = String(body.name || "").trim().slice(0, 40);
+  const body = await readJson<{ name: string; all?: unknown; account_ids?: unknown; expires_days?: unknown }>(c.req);
+  const name = cleanText(String(body.name || ""), 40);
   if (!name) throw new HttpError(400, "Name is required", "invalid_name");
-  const days = Number(body.expires_days || 0);
+  const all = !!optionalBool(body.all, "all"), ids = optionalStrings(body.account_ids, "account_ids") || [];
+  // 看不懂的期限要拒絕（null 也是），不能默默變成永不過期
+  const days = body.expires_days === undefined ? 0 : body.expires_days;
+  if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 3650) {
+    throw new HttpError(400, "expires_days must be a whole number from 0 to 3650 (0 = never expires)", "bad_request");
+  }
   if (await tooManyConnections(c.env, user.id)) throw new HttpError(400, "Too many connections (limit 20)", "connection_limit");
-  await assertScope(c.env, user.id, !!body.all, body.account_ids || []);
+  const chosen = await assertScope(c.env, user.id, all, ids);
   const tok = await newApiToken();
-  await c.env.DB.prepare(
-    `INSERT INTO connections (id, user_id, kind, name, token_hash, scope_all, created_at, expires_at) VALUES (?, ?, 'token', ?, ?, 0, ?, ?)`,
-  ).bind(tok.id, user.id, name, tok.hash, now(), days > 0 ? now() + Math.min(days, 3650) * 86400 : null).run();
-  await setConnectionAccounts(c.env, user.id, tok.id, !!body.all, body.account_ids || []);
+  await writeSignedIn(c, [
+    c.env.DB.prepare(
+      `INSERT INTO connections (id, user_id, kind, name, token_hash, scope_all, created_at, expires_at) VALUES (?, ?, 'token', ?, ?, ?, ?, ?)`,
+    ).bind(tok.id, user.id, name, tok.hash, all, await connectionTime(c.env, user.id), days ? now() + days * 86400 : null),
+    addAccounts(c.env, tok.id, chosen),
+  ]);
   await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", connection_id: tok.id, event: "connection.create", outcome: "ok", ...reqInfo(c), detail: { name } });
   return c.json({ id: tok.id, token: tok.token }, 201);
 });
 
 app.patch("/connections/:id", async (c) => {
   const user = c.get("user");
-  const conn = await c.env.DB.prepare(`SELECT * FROM connections WHERE id = ? AND user_id = ? AND revoked_at IS NULL`)
-    .bind(c.req.param("id"), user.id).first<Connection>();
-  if (!conn) throw new HttpError(404, "Connection not found", "connection_not_found");
-  const body = await c.req.json<{ all?: unknown; account_ids?: string[]; name?: string; always_ask?: unknown }>();
-  const alwaysAsk = optionalBool(body.always_ask, "always_ask");
-  const all = optionalBool(body.all, "all");
-  // 改成「全部帳號」連之後新增的帳號也會開放，就算目前已經勾滿也算擴大
-  if (all === true && !conn.scope_all) requireSudo(c);
-  // 關掉「一律要審核」等於放寬權限，要重新驗證
-  if (alwaysAsk === false && conn.always_ask) requireSudo(c);
-  // 擴大範圍（多了任何目前連不到的帳號）需要重新驗證；縮小不用
-  if ((all !== undefined || body.account_ids) && (await widensScope(c.env, user.id, conn, !!all, body.account_ids || []))) requireSudo(c);
-  if (body.name && String(body.name).slice(0, 40) !== conn.name) requireSudo(c);
-  if (body.name) await c.env.DB.prepare(`UPDATE connections SET name = ? WHERE id = ?`).bind(String(body.name).slice(0, 40), conn.id).run();
-  if (alwaysAsk !== undefined) await c.env.DB.prepare(`UPDATE connections SET always_ask = ? WHERE id = ?`).bind(alwaysAsk ? 1 : 0, conn.id).run();
-  if (all !== undefined || body.account_ids) await setConnectionAccounts(c.env, user.id, conn.id, !!all, body.account_ids || []);
+  const load = async () => {
+    const conn = await c.env.DB.prepare(`SELECT * FROM connections WHERE id = ? AND user_id = ? AND revoked_at IS NULL`)
+      .bind(c.req.param("id"), user.id).first<Connection>();
+    if (!conn) throw new HttpError(404, "Connection not found", "connection_not_found");
+    return conn;
+  };
+  const conn = await load();
+  const body = await readJson<{ all?: unknown; account_ids?: unknown; name?: string; always_ask?: unknown }>(c.req);
+  const ask = asInt(optionalBool(body.always_ask, "always_ask"));
+  const allIn = optionalBool(body.all, "all");
+  const ids = optionalStrings(body.account_ids, "account_ids");
+  let name: string | null = null;
+  if (body.name && String(body.name).slice(0, 40) !== conn.name) {
+    requireSudo(c);
+    name = cleanText(String(body.name), 40);
+    if (!name) throw new HttpError(400, "Name is required", "invalid_name");
+  }
+  const db = c.env.DB;
+  const setScope = allIn !== undefined || !!ids;
+  const all = setScope ? Number(!!allIn) : null;
+  const chosen = setScope ? await assertScope(c.env, user.id, !!allIn, ids || []) : [];
+  const picked = JSON.stringify(chosen);
+  // 條件看寫入那一刻的設定。放寬都要重新驗證過：關掉「一律要審核」、改成「全部帳號」（連之後新增的也會開放）、
+  // 多了任何目前連不到的帳號；縮小不用
+  const res = await writeSignedIn(c, [
+    ...(ask ? dropApprovals(c.env, "connection_id = ? AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND always_ask = 0)", conn.id, conn.id) : []),
+    ...(setScope ? [
+      // 「不用再問」只留給改之前、改之後都在範圍裡的帳號：移出去再加回來要重新問
+      ...dropApprovals(c.env, `connection_id = ? AND account_id NOT IN (
+        SELECT a.id FROM connections c JOIN accounts a JOIN users o ON o.id = a.owner_id WHERE c.id = ? AND ${VISIBLE_TO_CONNECTION} AND ${IN_CONNECTION_SCOPE}
+           AND (a.id IN (SELECT value FROM json_each(?)) OR (? AND a.owner_id = c.user_id)))`, conn.id, conn.id, picked, all),
+      db.prepare(`DELETE FROM connection_accounts WHERE connection_id = ?`).bind(conn.id),
+      addAccounts(c.env, conn.id, chosen),
+    ] : []),
+    db.prepare(`UPDATE connections SET name = coalesce(?, name), always_ask = coalesce(?, always_ask), scope_all = coalesce(?, scope_all) WHERE id = ?`)
+      .bind(name, ask, all, conn.id),
+  ], [
+    `EXISTS (SELECT 1 FROM connections c WHERE c.id = ? AND c.user_id = ? AND c.revoked_at IS NULL AND (? OR (
+       (? IS NOT 0 OR c.always_ask = 0) AND (? IS NOT 1 OR c.scope_all = 1)
+       AND NOT EXISTS (SELECT 1 FROM accounts a JOIN users o ON o.id = a.owner_id
+         WHERE a.id IN (SELECT value FROM json_each(?)) AND ${VISIBLE_TO_CONNECTION} AND NOT ${IN_CONNECTION_SCOPE}))))`,
+    conn.id, user.id, hasSudo(c), ask, all, picked,
+  ]);
+  if (!res) {
+    await load();
+    throw reauthRequired();
+  }
   await audit(c.env, {
     actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", connection_id: conn.id, event: "connection.update", outcome: "ok", ...reqInfo(c),
-    ...(alwaysAsk !== undefined && { detail: { always_ask: alwaysAsk } }),
+    ...(ask !== null && { detail: { always_ask: !!ask } }),
   });
   return c.json({ ok: true });
 });
@@ -445,10 +516,44 @@ app.patch("/connections/:id", async (c) => {
 /** 撤銷連線：D1 立刻擋住；OAuth 那邊盡量也撤銷。actor 是按下撤銷的人（可能是被分享帳號的擁有者） */
 async function revokeConnection(c: Context<AppEnv>, conn: { id: string; kind: string; user_id: string }) {
   const user = c.get("user");
-  await c.env.DB.prepare(`UPDATE connections SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`).bind(now(), conn.id).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE connections SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`).bind(now(), conn.id),
+    // 還在等你按允許的要求一起取消
+    ...dropApprovals(c.env, "connection_id = ?", conn.id),
+  ]);
   if (conn.kind === "oauth") await revokeOauthGrants(c.env, conn.user_id, [conn.id]);
   await audit(c.env, { actor_user_id: user.id, owner_user_id: conn.user_id, actor_type: "user", connection_id: conn.id, event: "connection.revoke", outcome: "ok", ...reqInfo(c) });
 }
+
+/** 撤銷一個使用者的所有連線（batch 用的敘述；第一個敘述回傳撤銷了哪些） */
+const revokeAllConnections = (env: Env, userId: string) => [
+  env.DB.prepare(`UPDATE connections SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id, kind`).bind(now(), userId),
+  ...dropApprovals(env, "connection_id IN (SELECT id FROM connections WHERE user_id = ?)", userId),
+];
+
+/** 回傳撤銷了幾個；OAuth 那邊在回應之後慢慢撤銷，D1 已經先擋住了 */
+function finishRevokeAll(c: Context<AppEnv>, userId: string, res: D1Result): number {
+  const rows = res.results as { id: string; kind: string }[];
+  c.executionCtx.waitUntil(revokeOauthGrants(c.env, userId, rows.filter((r) => r.kind === "oauth").map((r) => r.id)));
+  return rows.length;
+}
+
+/** 復原之後的提醒用：手機掉了，AI 連線可能也在別人手上 */
+app.post("/connections/revoke-all", async (c) => {
+  const user = c.get("user");
+  const res = await c.env.DB.batch(revokeAllConnections(c.env, user.id));
+  // 清掉提醒是另一回事：資料庫還沒有這個欄位時，撤銷照樣要成功
+  await c.env.DB.prepare(`UPDATE users SET recovery_notice_at = NULL WHERE id = ?`).bind(user.id).run()
+    .catch((e: Error) => console.error("clearing the recovery notice failed", e.message));
+  const revoked = finishRevokeAll(c, user.id, res[0]);
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "connection.revoke_all", outcome: "ok", ...reqInfo(c), detail: { count: revoked } });
+  return c.json({ ok: true, revoked });
+});
+
+app.post("/me/recovery-notice/dismiss", async (c) => {
+  await c.env.DB.prepare(`UPDATE users SET recovery_notice_at = NULL WHERE id = ?`).bind(c.get("user").id).run();
+  return c.json({ ok: true });
+});
 
 app.delete("/connections/:id", async (c) => {
   const conn = await c.env.DB.prepare(`SELECT id, kind, user_id FROM connections WHERE id = ? AND user_id = ?`).bind(c.req.param("id"), c.get("user").id)
@@ -468,7 +573,7 @@ const AUDIT_KINDS: Record<string, string> = {
   codes: `l.event IN ('code.issue', 'code.view', 'code.copy')`,
   ai: `l.actor_type = 'connection'`,
   people: `l.actor_type = 'user'`,
-  problems: `l.outcome IN ('denied', 'error') OR (l.event = 'approval.request' AND ${REQUEST_STATE} IN ('pending', 'expired')) OR l.event IN ('approval.deny', 'account.export', 'connection.revoke', 'passkey.recovery')`,
+  problems: `l.outcome IN ('denied', 'error') OR (l.event = 'approval.request' AND ${REQUEST_STATE} IN ('pending', 'expired')) OR l.event IN ('approval.deny', 'account.export', 'connection.revoke', 'connection.revoke_all', 'passkey.recovery')`,
 };
 
 /** 別的使用者（分享的另一方、管理員）做的事，只顯示誰、做了什麼，不顯示對方的 IP、地點和瀏覽器 */
@@ -536,7 +641,7 @@ app.get("/approvals", async (c) => {
     `SELECT ap.id, ap.status, ap.created_at, ap.expires_at, CASE WHEN cn.user_id = ap.owner_id THEN ap.ip END AS ip, ap.reason, a.issuer, a.label, cn.name AS connection_name, u.display_name AS requester
        FROM approvals ap JOIN accounts a ON a.id = ap.account_id JOIN connections cn ON cn.id = ap.connection_id
        JOIN users u ON u.id = cn.user_id
-      WHERE ap.owner_id = ? AND ap.status = 'pending' AND ap.expires_at > ? ORDER BY ap.created_at DESC`,
+      WHERE ap.owner_id = ? AND ap.status = 'pending' AND ap.expires_at > ? AND cn.revoked_at IS NULL ORDER BY ap.created_at DESC`,
   ).bind(c.get("user").id, now()).all();
   return c.json({ approvals: results });
 });
@@ -560,7 +665,7 @@ export const GRANT_SECONDS = [0, 900, 3600, 28800, GRANT_FOREVER];
 
 app.post("/approvals/:id", async (c) => {
   const user = c.get("user");
-  const body = await c.req.json<{ decision: "approve" | "deny" | "deny_revoke"; grant_seconds?: number }>();
+  const body = await readJson<{ decision: "approve" | "deny" | "deny_revoke"; grant_seconds?: number }>(c.req);
   const decision = body.decision;
   if (!["approve", "deny", "deny_revoke"].includes(decision)) throw new HttpError(400, "decision must be approve, deny or deny_revoke", "invalid_decision");
   const grantSeconds = decision === "approve" ? Number(body.grant_seconds ?? 0) : 0;
@@ -568,28 +673,41 @@ app.post("/approvals/:id", async (c) => {
   if (decision === "approve") requireSudo(c);
   const status = decision === "approve" ? "approved" : "denied";
   const t = now();
-  const res = await c.env.DB.prepare(
-    `UPDATE approvals SET status = ?, decided_at = ?, expires_at = CASE WHEN ? = 'approved' THEN ? ELSE expires_at END
-      WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ?
-      RETURNING account_id, connection_id, (SELECT owner_id FROM accounts WHERE id = approvals.account_id) AS account_owner`,
-  ).bind(status, t, status, t + 120, c.req.param("id"), user.id, t).first<{ account_id: string; connection_id: string; account_owner: string | null }>();
+  const id = c.req.param("id");
+  const grantId = grantSeconds ? randomId() : null;
+  const db = c.env.DB;
+  // 同一個連線、同一個帳號、同一個核准人
+  const same = `(connection_id, account_id, owner_id) = (SELECT connection_id, account_id, owner_id FROM approvals WHERE id = ?)`;
+  const others = `${same} AND id != ? AND status = 'pending' AND expires_at > ?`;
+  // 決定、授權和其他還在等的要求在同一個寫入裡處理，而且這個要求要還在等：設定剛好改了（要求已經作廢）就不能再給授權
+  const res = await writeSignedIn(c, [
+    ...(grantId ? [
+      db.prepare(`INSERT INTO approval_grants (id, owner_id, connection_id, account_id, created_at, expires_at)
+        SELECT ?, owner_id, connection_id, account_id, ?, ? FROM approvals WHERE id = ?`).bind(grantId, t, t + grantSeconds, id),
+      // 其他還在等的，這個授權已經包括了，不用再按。記成 consumed 而不是 approved：
+      // 它們本身不能換到碼，還在等的 AI 靠授權拿碼，授權結束就沒有了
+      db.prepare(`UPDATE approvals SET status = 'consumed', decided_at = ? WHERE ${others}`).bind(t, id, id, t),
+    ] : status === "denied" ? [
+      // 其他還在等的（理由不同，或同時送來的）一起拒絕，不用一則一則按；還沒結束的「不用再問」也到此為止
+      db.prepare(`UPDATE approvals SET status = 'denied', decided_at = ? WHERE ${others}`).bind(t, id, id, t),
+      db.prepare(`UPDATE approval_grants SET revoked_at = ? WHERE revoked_at IS NULL AND ${same}`).bind(t, id),
+    ] : []),
+    db.prepare(
+      `UPDATE approvals SET status = ?, decided_at = ?, expires_at = CASE WHEN ? = 'approved' THEN ? ELSE expires_at END WHERE id = ?
+        RETURNING account_id, connection_id, (SELECT owner_id FROM accounts WHERE id = approvals.account_id) AS account_owner`,
+    ).bind(status, t, status, t + 120, id),
+  ], [`EXISTS (SELECT 1 FROM approvals WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ?)`, id, user.id, t]);
   if (!res) throw new HttpError(409, "Approval already handled or expired", "not_pending");
-  let grantId: string | null = null;
-  if (grantSeconds) {
-    grantId = randomId();
-    await c.env.DB.prepare(
-      `INSERT INTO approval_grants (id, owner_id, connection_id, account_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    ).bind(grantId, user.id, res.connection_id, res.account_id, t, t + grantSeconds).run();
-  }
+  const done = res.at(-1)!.results[0] as { account_id: string; connection_id: string; account_owner: string | null };
   await audit(c.env, {
     // 記在帳號擁有者名下：被分享者自己核准時，擁有者也看得到結果
-    actor_user_id: user.id, owner_user_id: res.account_owner ?? user.id, actor_type: "user", account_id: res.account_id, connection_id: res.connection_id,
+    actor_user_id: user.id, owner_user_id: done.account_owner ?? user.id, actor_type: "user", account_id: done.account_id, connection_id: done.connection_id,
     event: decision === "approve" ? "approval.approve" : "approval.deny", outcome: "ok", ...reqInfo(c),
-    ...(grantSeconds ? { detail: { grant_seconds: grantSeconds, grant_id: grantId } } : decision === "deny_revoke" ? { detail: { revoked: true } } : {}),
+    detail: { approval_id: id, ...(grantSeconds ? { grant_seconds: grantSeconds, grant_id: grantId } : decision === "deny_revoke" && { revoked: true }) },
   });
   if (decision === "deny_revoke") {
     // 擁有者可以撤銷「要他帳號的那個連線」，即使連線是別人的（例如分享帳號給朋友，朋友的 AI 亂要碼）
-    const conn = await c.env.DB.prepare(`SELECT id, kind, user_id FROM connections WHERE id = ?`).bind(res.connection_id)
+    const conn = await c.env.DB.prepare(`SELECT id, kind, user_id FROM connections WHERE id = ?`).bind(done.connection_id)
       .first<{ id: string; kind: string; user_id: string }>();
     if (conn) await revokeConnection(c, conn);
   }
@@ -610,9 +728,16 @@ app.get("/grants", async (c) => {
 
 app.delete("/grants/:id", async (c) => {
   const user = c.get("user");
-  const r = await c.env.DB.prepare(`UPDATE approval_grants SET revoked_at = ? WHERE id = ? AND owner_id = ? AND revoked_at IS NULL
-      RETURNING account_id, connection_id, (SELECT owner_id FROM accounts WHERE id = approval_grants.account_id) AS account_owner`)
-    .bind(now(), c.req.param("id"), user.id).first<{ account_id: string; connection_id: string; account_owner: string | null }>();
+  const mine = `FROM approval_grants g WHERE g.id = ? AND g.owner_id = ? AND g.revoked_at IS NULL`;
+  const id = c.req.param("id");
+  const [, revoked] = await c.env.DB.batch([
+    // 給這個授權時按下的那次允許，如果還沒用掉也一起作廢
+    c.env.DB.prepare(`UPDATE approvals SET status = 'expired' WHERE status = 'approved' AND (connection_id, account_id, owner_id) = (SELECT g.connection_id, g.account_id, g.owner_id ${mine})`)
+      .bind(id, user.id),
+    c.env.DB.prepare(`UPDATE approval_grants SET revoked_at = ? WHERE id = (SELECT g.id ${mine})
+      RETURNING account_id, connection_id, (SELECT owner_id FROM accounts WHERE id = approval_grants.account_id) AS account_owner`).bind(now(), id, user.id),
+  ]);
+  const r = revoked.results[0] as { account_id: string; connection_id: string; account_owner: string | null } | undefined;
   if (!r) throw new HttpError(404, "Grant not found", "grant_not_found");
   await audit(c.env, { actor_user_id: user.id, owner_user_id: r.account_owner ?? user.id, actor_type: "user", account_id: r.account_id, connection_id: r.connection_id, event: "grant.revoke", outcome: "ok", ...reqInfo(c) });
   return c.json({ ok: true });
@@ -634,9 +759,10 @@ function isPushEndpoint(ep: string): boolean {
 }
 
 app.post("/push/subscribe", async (c) => {
-  const { subscription } = await c.req.json<{ subscription: { endpoint: string; keys: { p256dh: string; auth: string } } }>();
+  const { subscription } = await readJson<{ subscription?: { endpoint?: string; keys?: { p256dh?: unknown; auth?: unknown } } }>(c.req);
   const ep = String(subscription?.endpoint || "");
-  if (!isPushEndpoint(ep) || !subscription.keys?.p256dh || !subscription.keys?.auth) throw new HttpError(400, "Invalid push subscription", "invalid_push_subscription");
+  const { p256dh, auth } = subscription?.keys ?? {};
+  if (!isPushEndpoint(ep) || typeof p256dh !== "string" || !p256dh || typeof auth !== "string" || !auth) throw new HttpError(400, "Invalid push subscription", "invalid_push_subscription");
   const user = c.get("user");
   // 同一個瀏覽器換帳號登入時，推播網址會一樣：記錄下來，不要靜默改綁
   const prev = await c.env.DB.prepare(`SELECT user_id FROM push_subs WHERE endpoint = ?`).bind(ep).first<{ user_id: string }>();
@@ -645,10 +771,11 @@ app.post("/push/subscribe", async (c) => {
     const n = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?`).bind(user.id).first<{ n: number }>();
     if ((n?.n ?? 0) >= 5) requireSudo(c);
   }
-  await c.env.DB.prepare(
+  // 剛被登出的裝置不能又訂閱回來：復原之後，舊手機就不再收到通知
+  await writeSignedIn(c, [c.env.DB.prepare(
     `INSERT INTO push_subs (id, user_id, endpoint, p256dh, auth, ua, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, failures = 0`,
-  ).bind(randomId(), user.id, ep, subscription.keys.p256dh, subscription.keys.auth, userAgent(c.req.raw), now()).run();
+  ).bind(randomId(), user.id, ep, p256dh, auth, userAgent(c.req.raw), now())]);
   const isNew = !prev || prev.user_id !== user.id;
   if (isNew && !hasSudo(c)) {
     // 寫入後再數一次：同時送出好幾個新訂閱時，前面的檢查每個都會看到少於 5 台
@@ -694,7 +821,7 @@ app.post("/push/test", async (c) => {
 });
 
 app.post("/push/unsubscribe", async (c) => {
-  const { endpoint } = await c.req.json<{ endpoint: string }>();
+  const { endpoint } = await readJson<{ endpoint: string }>(c.req);
   const user = c.get("user");
   const r = await c.env.DB.prepare(`DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?`).bind(String(endpoint), user.id).run();
   if (r.meta.changes) await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "push.remove", outcome: "ok", ...reqInfo(c) });
@@ -713,19 +840,26 @@ app.get("/passkeys", async (c) => {
 app.delete("/passkeys/:id", async (c) => {
   requireSudo(c);
   const user = c.get("user");
-  const count = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?`).bind(user.id).first<{ n: number }>();
-  if ((count?.n ?? 0) <= 1) throw new HttpError(400, "At least one passkey must remain", "last_passkey");
   const credId = c.req.param("id");
-  const del = await c.env.DB.prepare(`DELETE FROM passkeys WHERE cred_id = ? AND user_id = ?`).bind(credId, user.id).run();
-  let signedOut = 0;
-  if (del.meta.changes) {
-    // 用這把 Passkey 登入的裝置一併登出（例如遺失的手機）。這版以前的工作階段沒記 Passkey，
+  const exists = () => c.env.DB.prepare(`SELECT 1 FROM passkeys WHERE cred_id = ? AND user_id = ?`).bind(credId, user.id).first();
+  const notFound = () => new HttpError(404, "Passkey not found", "passkey_not_found");
+  if (!(await exists())) throw notFound();
+  const gone = `NOT EXISTS (SELECT 1 FROM passkeys WHERE cred_id = ?)`;
+  const res = await writeSignedIn(c, [
+    // 數量和刪除放在同一個敘述：同時刪兩把時，後到的那個刪不掉最後一把
+    c.env.DB.prepare(`DELETE FROM passkeys WHERE cred_id = ?1 AND user_id = ?2 AND (SELECT COUNT(*) FROM passkeys WHERE user_id = ?2) > 1`).bind(credId, user.id),
+    // 用這把 Passkey 登入的裝置一併登出（例如遺失的手機）。更早以前的工作階段沒記 Passkey，
     // 分不出是哪一把，所以除了目前這個以外也一起登出。
-    const r = await c.env.DB.prepare(
-      `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id_hash != ? AND (cred_id = ? OR cred_id IS NULL)`,
-    ).bind(now(), user.id, c.get("sessionHash"), credId).run();
-    signedOut = r.meta.changes ?? 0;
+    c.env.DB.prepare(
+      `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id_hash != ? AND (cred_id = ? OR cred_id IS NULL) AND ${gone}`,
+    ).bind(now(), user.id, c.get("sessionHash"), credId, credId),
+    ...dropOwnLinks(c.env, user.id, gone, credId),
+  ]);
+  if (res[0].meta.changes !== 1) {
+    if (await exists()) throw new HttpError(400, "At least one passkey must remain", "last_passkey");
+    throw notFound();
   }
+  const signedOut = res[1].meta.changes ?? 0;
   await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "passkey.remove", outcome: "ok", ...reqInfo(c), detail: { sessions_revoked: signedOut } });
   return c.json({ ok: true });
 });
@@ -734,7 +868,7 @@ app.patch("/passkeys/:id", async (c) => {
   // 改名要重新驗證：不能把兩把 Passkey 的名字對調，誘導你刪錯
   requireSudo(c);
   const user = c.get("user");
-  const { name } = await c.req.json<{ name: string }>();
+  const { name } = await readJson<{ name: string }>(c.req);
   const clean = String(name || "").trim().slice(0, 40);
   if (!clean) throw new HttpError(400, "Name is required", "invalid_name");
   const r = await c.env.DB.prepare(`UPDATE passkeys SET name = ? WHERE cred_id = ? AND user_id = ?`).bind(clean, c.req.param("id"), user.id).run();
@@ -755,9 +889,12 @@ app.post("/sessions/revoke-others", async (c) => {
   // 偷到登入狀態的人不能把真正的擁有者踢出去、自己留著
   requireSudo(c);
   const user = c.get("user");
-  const r = await c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id_hash != ? AND revoked_at IS NULL`)
-    .bind(now(), user.id, c.get("sessionHash")).run();
-  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "session.revoke_others", outcome: "ok", ...reqInfo(c), detail: { count: r.meta.changes ?? 0 } });
+  const res = await writeSignedIn(c, [
+    c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id_hash != ? AND revoked_at IS NULL`)
+      .bind(now(), user.id, c.get("sessionHash")),
+    ...dropOwnLinks(c.env, user.id),
+  ]);
+  await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "session.revoke_others", outcome: "ok", ...reqInfo(c), detail: { count: res[0].meta.changes } });
   return c.json({ ok: true });
 });
 
@@ -781,7 +918,7 @@ app.get("/admin/keys", requireAdmin, async (c) => {
 app.post("/admin/rekey", requireAdmin, async (c) => {
   requireSudo(c);
   // 游標：解不開的那幾筆會留在原地，下一次從這批最後一筆之後繼續，不會一直卡在同一批
-  const body = await c.req.json<{ after?: string }>().catch(() => ({} as { after?: string }));
+  const body = await readJson<{ after?: string }>(c.req).catch(() => ({} as { after?: string }));
   const current = await currentKeyVersion(c.env);
   // 只處理金鑰環裡還有舊金鑰的帳號；缺金鑰的另外回報（unreadable），不會讓整批卡住
   const known = JSON.stringify([...(await keyring(c.env)).keys.keys()]);
@@ -828,27 +965,27 @@ app.get("/admin/users", requireAdmin, async (c) => {
 app.post("/admin/invites", requireAdmin, async (c) => {
   requireSudo(c);
   const user = c.get("user");
-  const body = await c.req.json<{ kind?: "join" | "recovery"; note?: string; target_user_id?: string; role?: "admin" | "user" }>();
+  const body = await readJson<{ kind?: "join" | "recovery"; note?: string; target_user_id?: string; role?: "admin" | "user" }>(c.req);
   const kind = body.kind === "recovery" ? "recovery" : "join";
+  const target = kind === "recovery" ? String(body.target_user_id || "") : null;
   if (kind === "recovery") {
-    const t = await c.env.DB.prepare(`SELECT id FROM users WHERE id = ?`).bind(String(body.target_user_id || "")).first();
+    const t = await c.env.DB.prepare(`SELECT disabled_at FROM users WHERE id = ?`).bind(target).first<{ disabled_at: number | null }>();
     if (!t) throw new HttpError(400, "User not found", "invalid_user");
+    if (t.disabled_at) throw new HttpError(400, "Enable the user before creating a recovery link", "enable_first");
   }
   const token = b64url(randomBytes(24));
   const id = randomId();
-  await c.env.DB.prepare(
+  await writeSignedIn(c, [c.env.DB.prepare(
     `INSERT INTO invites (id, token_hash, kind, role, target_user_id, note, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, await sha256hex(token), kind, body.role === "admin" ? "admin" : "user", kind === "recovery" ? body.target_user_id : null,
-    String(body.note || "").slice(0, 60) || null, user.id, now(), now() + (kind === "recovery" ? 3600 : 86400)).run();
-  const target = kind === "recovery" ? String(body.target_user_id) : null;
+  ).bind(id, await sha256hex(token), kind, body.role === "admin" ? "admin" : "user", target,
+    String(body.note || "").slice(0, 60) || null, user.id, now(), now() + (kind === "recovery" ? 3600 : 86400))]);
   await audit(c.env, { actor_user_id: user.id, owner_user_id: target, actor_type: "user", event: "invite.create", outcome: "ok", ...reqInfo(c), detail: { kind, note: body.note } });
   if (target) c.executionCtx.waitUntil(notifyUser(c.env, target, (tx) => ({ ...tx.recoveryInvite(), url: "/settings" })));
   return c.json({ id, url: `${c.env.ORIGIN}/invite#${token}` }, 201);
 });
 
 app.delete("/admin/invites/:id", requireAdmin, async (c) => {
-  const r = await c.env.DB.prepare(`UPDATE invites SET expires_at = ? WHERE id = ? AND used_at IS NULL RETURNING target_user_id`)
-    .bind(now() - 1, c.req.param("id")).first<{ target_user_id: string | null }>();
+  const r = await dropInvites(c.env, "id = ?", c.req.param("id")).first<{ target_user_id: string | null }>();
   if (r) {
     await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: r.target_user_id, actor_type: "user", event: "invite.revoke", outcome: "ok", ...reqInfo(c) });
   }
@@ -859,17 +996,26 @@ app.post("/admin/users/:id/disable", requireAdmin, async (c) => {
   requireSudo(c);
   const id = c.req.param("id");
   if (id === c.get("user").id) throw new HttpError(400, "You cannot disable yourself", "cannot_disable_self");
-  const { disabled: d } = await c.req.json<{ disabled?: unknown }>();
+  const { disabled: d } = await readJson<{ disabled?: unknown }>(c.req);
   const disabled = optionalBool(d, "disabled");
   if (disabled === undefined) throw new HttpError(400, "disabled must be true or false", "bad_request");
-  await c.env.DB.batch([
-    c.env.DB.prepare(`UPDATE users SET disabled_at = ? WHERE id = ?`).bind(disabled ? now() : null, id),
-    ...(disabled ? [
+  const u = await c.env.DB.prepare(`SELECT disabled_at FROM users WHERE id = ?`).bind(id).first<{ disabled_at: number | null }>();
+  if (!u) throw new HttpError(404, "User not found", "invalid_user");
+  // 停用時登出、撤銷 AI 連線和「不用再問」、作廢復原連結，重新啟用後不會自己復活。重新啟用時再做一次：舊版停用的使用者當時沒有做完
+  const revoke = disabled || !!u.disabled_at;
+  const res = await writeSignedIn(c, [
+    ...(revoke ? [
+      ...revokeAllConnections(c.env, id),
+      ...dropApprovals(c.env, "owner_id = ?", id),
+      ...dropOwnLinks(c.env, id),
+      dropRecoveryLinks(c.env, id),
       c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`).bind(now(), id),
-      c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ?`).bind(id),
     ] : []),
+    c.env.DB.prepare(`UPDATE users SET disabled_at = ? WHERE id = ?`).bind(disabled ? now() : null, id),
+    ...(disabled ? [c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ?`).bind(id)] : []),
   ]);
-  await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: id, actor_type: "user", event: disabled ? "user.disable" : "user.enable", outcome: "ok", ...reqInfo(c), detail: { user: id } });
+  const revoked = revoke ? finishRevokeAll(c, id, res[0]) : 0;
+  await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: id, actor_type: "user", event: disabled ? "user.disable" : "user.enable", outcome: "ok", ...reqInfo(c), detail: { user: id, connections_revoked: revoked } });
   return c.json({ ok: true });
 });
 
@@ -877,10 +1023,14 @@ app.patch("/admin/users/:id", requireAdmin, async (c) => {
   requireSudo(c);
   const id = c.req.param("id");
   if (id === c.get("user").id) throw new HttpError(400, "You cannot change your own role", "cannot_change_self");
-  const { role } = await c.req.json<{ role?: string }>();
+  const { role } = await readJson<{ role?: string }>(c.req);
   if (role !== "admin" && role !== "user") throw new HttpError(400, "role must be admin or user", "invalid_role");
-  const r = await c.env.DB.prepare(`UPDATE users SET role = ? WHERE id = ?`).bind(role, id).run();
-  if (r.meta.changes !== 1) throw new HttpError(404, "User not found", "invalid_user");
+  const res = await writeSignedIn(c, [
+    c.env.DB.prepare(`UPDATE users SET role = ? WHERE id = ?`).bind(role, id),
+    // 不再是管理員，他之前建立、還沒用的邀請也不能再用
+    ...(role === "user" ? [dropInvites(c.env, "created_by = ?", id)] : []),
+  ]);
+  if (res[0].meta.changes !== 1) throw new HttpError(404, "User not found", "invalid_user");
   await audit(c.env, { actor_user_id: c.get("user").id, owner_user_id: id, actor_type: "user", event: "user.role", outcome: "ok", ...reqInfo(c), detail: { user: id, role } });
   return c.json({ ok: true });
 });
@@ -908,7 +1058,7 @@ app.delete("/admin/users/:id", requireAdmin, async (c) => {
     db.prepare(`DELETE FROM push_subs WHERE user_id = ?1`).bind(id),
     db.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(id),
     db.prepare(`DELETE FROM passkeys WHERE user_id = ?1`).bind(id),
-    db.prepare(`DELETE FROM invites WHERE target_user_id = ?1`).bind(id),
+    db.prepare(`DELETE FROM invites WHERE target_user_id = ?1 OR created_by = ?1`).bind(id),
     db.prepare(`DELETE FROM users WHERE id = ?1`).bind(id),
   ]);
   await audit(c.env, { actor_user_id: c.get("user").id, actor_type: "user", event: "user.delete", outcome: "ok", ...reqInfo(c), detail: { user: id, name: u.display_name } });
@@ -936,13 +1086,15 @@ app.get("/oauth/:rid", async (c) => {
 app.post("/oauth/:rid", async (c) => {
   const user = c.get("user");
   const rid = c.req.param("rid");
-  const body = await c.req.json<{ approve: unknown; name?: string; all?: boolean; account_ids?: string[] }>();
+  const body = await readJson<{ approve: unknown; name?: string; all?: unknown; account_ids?: unknown }>(c.req);
   if (typeof body.approve !== "boolean") throw new HttpError(400, "approve must be true or false", "bad_request");
+  const all = !!optionalBool(body.all, "all"), ids = optionalStrings(body.account_ids, "account_ids") || [];
   const { authRequest, consent } = await loadOauthRequest(c, rid);
+  let chosen: string[] = [];
   if (body.approve) {
     // 先檢查（可能要求重新驗證），通過後才把授權要求用掉
     requireSudo(c);
-    await assertScope(c.env, user.id, !!body.all, body.account_ids || []);
+    chosen = await assertScope(c.env, user.id, all, ids);
     if (await tooManyConnections(c.env, user.id, consent.clientId)) {
       throw new HttpError(400, "Too many connections (limit 20)", "connection_limit");
     }
@@ -958,17 +1110,19 @@ app.post("/oauth/:rid", async (c) => {
     await audit(c.env, { actor_user_id: user.id, owner_user_id: user.id, actor_type: "user", event: "connection.oauth_deny", outcome: "ok", ...reqInfo(c), detail: { client: consent.clientName } });
     return c.json({ redirectTo });
   }
-  // 同一個 App 重新連接：取代舊的連線（舊的立刻失效），不會越積越多
-  const { results: old } = await c.env.DB.prepare(
-    `UPDATE connections SET revoked_at = ? WHERE user_id = ? AND kind = 'oauth' AND oauth_client_id = ? AND revoked_at IS NULL RETURNING id`,
-  ).bind(now(), user.id, consent.clientId).all<{ id: string }>();
-  c.executionCtx.waitUntil(revokeOauthGrants(c.env, user.id, old.map((o) => o.id)));
   const id = randomId(16);
-  const name = String(body.name || consent.clientName || "AI connector").trim().slice(0, 40);
-  await c.env.DB.prepare(
-    `INSERT INTO connections (id, user_id, kind, name, oauth_client_id, scope_all, created_at) VALUES (?, ?, 'oauth', ?, ?, 0, ?)`,
-  ).bind(id, user.id, name, consent.clientId, now()).run();
-  await setConnectionAccounts(c.env, user.id, id, !!body.all, body.account_ids || []);
+  const name = cleanText(String(body.name || consent.clientName), 40) || "AI connector";
+  const old = `user_id = ? AND kind = 'oauth' AND oauth_client_id = ? AND revoked_at IS NULL`;
+  const db = c.env.DB;
+  // 同一個 App 重新連接：取代舊的連線（舊的立刻失效），不會越積越多。取代和建立在同一個寫入裡，同時連兩次也只留一個
+  const res = await writeSignedIn(c, [
+    ...dropApprovals(c.env, `connection_id IN (SELECT id FROM connections WHERE ${old})`, user.id, consent.clientId),
+    db.prepare(`UPDATE connections SET revoked_at = ? WHERE ${old} RETURNING id`).bind(now(), user.id, consent.clientId),
+    db.prepare(`INSERT INTO connections (id, user_id, kind, name, oauth_client_id, scope_all, created_at) VALUES (?, ?, 'oauth', ?, ?, ?, ?)`)
+      .bind(id, user.id, name, consent.clientId, all, await connectionTime(c.env, user.id)),
+    addAccounts(c.env, id, chosen),
+  ]);
+  c.executionCtx.waitUntil(revokeOauthGrants(c.env, user.id, (res[2].results as { id: string }[]).map((o) => o.id)));
   const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
     request: authRequest, userId: user.id, metadata: { connectionId: id, name }, scope: ["mcp"], props: { connectionId: id },
     revokeExistingGrants: false,

@@ -73,9 +73,10 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
 - **"Cloudflare could not create the Git repository"**: usually a repository with that name already exists in your
   GitHub account, for example because you forked AgentOTP. Change the repository name at the top of the setup page
   and try again.
-- **The build log ends with "D1 binding 'DB' references database '…' which was not found"**: the setup page handed
-  the build a database that does not exist. We have seen this after retrying on the same page following an error.
-  The failed try already created the repository on GitHub, so first delete it (the new repository → Settings →
+- **The build log ends with "The migrations failed, so nothing was deployed", and the error above it says "The database …
+  could not be found" with code 7404** (up to 2.3.0: "D1 binding 'DB' references database '…' which was not found"): the
+  setup page handed the build a database that does not exist. We have seen this after retrying on the same page following
+  an error. The failed try already created the repository on GitHub, so first delete it (the new repository → Settings →
   Delete this repository) or plan to pick another repository name; otherwise the retry fails with the name clash
   above. Then close the tab and start again from the Deploy button, so Cloudflare creates a fresh database. Delete
   the rest of what the failed try left behind, or leave it: unused leftovers cost nothing but clutter. In the
@@ -101,7 +102,9 @@ a D1 database `agentotp` and a KV namespace `agentotp-oauth-kv` (change `name` a
 
 `npm run deploy` runs [`scripts/deploy.mjs`](../scripts/deploy.mjs): it applies migrations if the database already
 exists, builds, runs `wrangler deploy` (which creates the D1 database and KV namespace on the first run), and applies
-migrations again. Then continue with step 3 above.
+migrations again. If the first of these steps fails, nothing is deployed and the running version stays as it is. The one
+exception is a first deploy: `wrangler.jsonc` has a `database_name` but no `database_id`, and Cloudflare has no database
+with that name yet. Then continue with step 3 above.
 
 If you deployed before putting the secret, the setup page cannot continue. Run `npx wrangler secret put AGENTOTP_SECRET`
 and reload; nothing is stored until setup succeeds.
@@ -143,6 +146,9 @@ node scripts/deploy.mjs                # list pending migrations, build, deploy 
 node scripts/deploy.mjs --migrate      # apply pending migrations first, then deploy
 ```
 
+Without `--migrate`, look at the list it prints: new code on a database with pending migrations can lose features until you
+apply them, and `/healthz` reports the schema as `behind`.
+
 The overlay is merged over `wrangler.jsonc`: objects merge, binding lists merge by `binding` or `name`, everything
 else is replaced. The merged file is written to `wrangler.prod.generated.json` (gitignored), and the other remote
 scripts (`bootstrap.mjs`, `backup.mjs`, `cleanup-after-test.sh`) use it automatically. Those scripts take the instance
@@ -160,6 +166,8 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
 - **GitLab, or without GitHub Actions:** in a clone of your repository, run
   `node scripts/update-from-upstream.mjs --ref latest`, then commit and push to `main`. It does what the workflow
   does.
+- The workflow always runs the updater script from AgentOTP's current `main`, also when you type an older tag, and it
+  can write to your repository. See [root of trust](../THREAT_MODEL.md#root-of-trust-the-cloudflare-account).
 - **Your own fork:** Sync fork → Update branch on GitHub.
 - **New versions:** click **Watch → Custom → Releases** on [kuanlinb/agentotp](https://github.com/kuanlinb/agentotp)
   to get an email for each release. If GitHub opens Dependabot pull requests in your copy, close them and update

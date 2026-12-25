@@ -75,3 +75,20 @@ export function reqMeta(req: Request): ReqMeta {
   const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 80) : null);
   return { ip: clientIp(req), ua: userAgent(req), country: str(cf.country), city: str(cf.city), network: str(cf.asOrganization) };
 }
+
+/** 讀 JSON 內文；格式錯誤或不是物件回 400（不要變成 500） */
+export async function readJson<T extends object>(req: { json(): Promise<unknown> }): Promise<T> {
+  const v = await req.json().catch(() => null);
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "The request body must be a JSON object", "bad_request");
+  return v as T;
+}
+
+// 看不見的字元：零寬字元、標籤字元（U+E0000 起）、落單的 surrogate 等，AI 讀得到、人看不到。
+// 留下表情符號、波斯文和印度文字要用的連接字元（U+200C、U+200D）和字形選擇（U+FE0E、U+FE0F）
+const INVISIBLE = /(?![\u200c\u200d\ufe0e\ufe0f])[\p{Default_Ignorable_Code_Point}\p{Cs}\ufff9-\ufffb]/gu;
+
+/** 別人（或 AI）給的名稱和理由：壓成一行、去掉看不見的字元、最多 max 個字；只剩看不見的字元就是空字串 */
+export function cleanText(v: string, max: number): string {
+  const s = v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u2800]/g, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  return /[^\u200c\u200d\ufe0e\ufe0f\s]/.test(s) ? [...s].slice(0, max).join("").trim() : "";
+}

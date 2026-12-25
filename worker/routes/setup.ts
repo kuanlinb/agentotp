@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "./session";
-import { HttpError, b64url, clientIp, now, randomBytes, randomId, reqMeta, sha256hex } from "../lib/util";
+import { HttpError, b64url, clientIp, now, randomBytes, randomId, readJson, reqMeta, sha256hex } from "../lib/util";
 import { audit, ipKey, rateLimit } from "../lib/core";
 import { keyring, rootSecret } from "../lib/keys";
 import { decodeSecret } from "../../shared/keys";
@@ -36,7 +36,7 @@ const hasAdmin = async (c: Context<AppEnv>) =>
 async function checkProof(c: Context<AppEnv>, purpose: "setup" | "recover") {
   const ring = await keyring(c.env);
   if (!ring.setupKey) throw new HttpError(404, "AGENTOTP_SECRET is not configured", "no_root_secret");
-  const body = await c.req.json<{ nonce?: string; proof?: string }>().catch(() => ({}) as { nonce?: string; proof?: string });
+  const body = await readJson<{ nonce?: string; proof?: string }>(c.req).catch(() => ({}) as { nonce?: string; proof?: string });
   const [rand, exp, sig] = String(body.nonce || "").split(".");
   const fail = async (status: number, msg: string, code: string) => {
     await rateLimit(c.env, undefined, `setupfail:${ipKey(clientIp(c.req.raw))}`, 5, true);
@@ -96,7 +96,7 @@ setup.get("/status", async (c) => {
 
 // nonce 不寫資料庫：用登入 challenge 的金鑰簽名，帶上用途和期限
 setup.post("/challenge", async (c) => {
-  const { purpose } = await c.req.json<{ purpose?: string }>().catch(() => ({ purpose: "" }));
+  const { purpose } = await readJson<{ purpose?: string }>(c.req).catch(() => ({ purpose: "" }));
   if (purpose !== "setup" && purpose !== "recover") throw new HttpError(400, "Invalid purpose", "bad_purpose");
   const ring = await keyring(c.env);
   const rand = b64url(randomBytes(18));
