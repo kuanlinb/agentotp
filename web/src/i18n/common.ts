@@ -19,6 +19,7 @@ export const common = defineMessages({
     genericError: "Something went wrong",
     serverError: (p: P) => `Server error (code ${p.rid ?? "?"})`,
     errors: {
+      network: "Can't reach the server. Check your connection.",
       already_setup: "This site is already set up",
       bad_content_type: "The request must be JSON",
       bad_origin: "Request came from another site",
@@ -99,6 +100,7 @@ export const common = defineMessages({
     genericError: "發生錯誤",
     serverError: (p: P) => `伺服器錯誤（代碼 ${p.rid ?? "?"}）`,
     errors: {
+      network: "連不上伺服器，請檢查網路",
       already_setup: "這個網站已經設定過了",
       bad_content_type: "需要 JSON 格式的請求",
       bad_origin: "請從 AgentOTP 網站操作",

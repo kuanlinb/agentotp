@@ -240,7 +240,7 @@ export default {
       // 每日計數（window = 天）和每分鐘計數（window = 分鐘，數字大很多）分開清
       env.DB.prepare(`DELETE FROM counters WHERE window < ? OR (window > 1000000 AND window < ?)`).bind(Math.floor(t / 86400) - 2, Math.floor(t / 60) - 10),
       env.DB.prepare(`DELETE FROM audit_log WHERE ts < ?`).bind(t - 180 * 86400),
-      env.DB.prepare(`UPDATE approvals SET status = 'expired' WHERE status IN ('pending', 'approved') AND expires_at < ?`).bind(t),
+      env.DB.prepare(`UPDATE approvals SET status = 'expired' WHERE status = 'pending' AND expires_at < ?`).bind(t),
       env.DB.prepare(`DELETE FROM approvals WHERE created_at < ?`).bind(t - 30 * 86400),
       env.DB.prepare(`DELETE FROM invites WHERE (used_at IS NOT NULL OR expires_at < ?) AND created_at < ?`).bind(t, t - 30 * 86400),
       env.DB.prepare(`DELETE FROM connections WHERE revoked_at IS NOT NULL AND revoked_at < ?`).bind(t - 90 * 86400),

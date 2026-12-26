@@ -2,7 +2,7 @@
 // 瀏覽器用根金鑰對伺服器給的 nonce 算 HMAC，根金鑰本身不會送出。
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { AppEnv } from "./session";
+import { dropInvites, type AppEnv } from "./session";
 import { HttpError, b64url, clientIp, now, randomBytes, randomId, readJson, reqMeta, sha256hex } from "../lib/util";
 import { audit, ipKey, rateLimit } from "../lib/core";
 import { keyring, rootSecret } from "../lib/keys";
@@ -111,6 +111,7 @@ setup.post("/claim", async (c) => {
   await claimInstance(c.env, "setup_at", String(now()));
   if (!c.env.ORIGIN_PINNED) await setInstance(c.env, "origin", c.env.ORIGIN);
   await ensureVapid(c.env);
+  await dropInvites(c.env, `note = 'First-time setup' AND created_by IS NULL`).run(); // 只有最新的連結能用，不會變成兩個管理員
   const url = await mintInvite(c, "join", null, "First-time setup");
   await audit(c.env, { actor_user_id: null, owner_user_id: null, actor_type: "system", event: "instance.setup", outcome: "ok", ...reqMeta(c.req.raw) });
   return c.json({ url, expires_in: INVITE_TTL });

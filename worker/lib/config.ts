@@ -10,8 +10,8 @@ export async function getInstance(env: Env, key: string): Promise<string | null>
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL) return hit.value;
   const row = await env.DB.prepare(`SELECT value FROM instance WHERE key = ?`).bind(key).first<{ value: string }>()
-    .catch(() => null); // 還沒跑 0003 migration 的舊資料庫
-  cache.set(key, { value: row?.value ?? null, at: Date.now() });
+    .catch(() => undefined); // 還沒跑 0003 migration 的舊資料庫，或暫時讀不到：不要記住
+  if (row !== undefined) cache.set(key, { value: row?.value ?? null, at: Date.now() });
   return row?.value ?? null;
 }
 
@@ -31,7 +31,7 @@ export async function claimInstance(env: Env, key: string, value: string): Promi
 /** 回傳帶有正確 ORIGIN / RP_ID 的 env；ORIGIN_PINNED 表示網址已經確定 */
 export async function withConfig(env: Env, req: Request): Promise<Env> {
   const stored = env.ORIGIN ? null : await getInstance(env, "origin");
-  const origin = env.ORIGIN || stored || new URL(req.url).origin;
+  const origin = new URL(env.ORIGIN || stored || req.url).origin;
   return {
     ...env, ORIGIN: origin, RP_ID: env.RP_ID || new URL(origin).hostname,
     RP_NAME: env.RP_NAME || "AgentOTP", ORIGIN_PINNED: !!(env.ORIGIN || stored),

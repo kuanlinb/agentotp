@@ -5,7 +5,7 @@ import { batchIf, type Cond } from "../lib/db";
 import { HttpError, b64url, clientIp, now, randomBytes, sha256hex, userAgent } from "../lib/util";
 
 export const COOKIE = "__Host-abx_s";
-const IDLE = 7 * 86400;
+export const IDLE = 7 * 86400;
 const ABSOLUTE = 30 * 86400;
 export const SUDO_WINDOW = 300;
 

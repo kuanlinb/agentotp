@@ -84,6 +84,8 @@ every secret in your vault ([THREAT_MODEL.md](../THREAT_MODEL.md)).
   namespace → Delete.
 - **Your new site says the root secret is missing or not valid**: follow the steps on that page to replace
   `AGENTOTP_SECRET` in Cloudflare. Before setup is finished, replacing it loses nothing.
+- **A brand-new site shows a sign-in page instead of the setup page**: the build log says that the Worker was deployed but
+  its migrations failed. Run the deploy again: **Retry build** in Cloudflare, or `npm run deploy`.
 
 ## Option 2: command line
 
@@ -99,6 +101,13 @@ On a first deploy the Worker does not exist yet, so `wrangler secret put` asks w
 It creates an empty Worker that `npm run deploy` then replaces. The first deploy creates a Worker named `agentotp`,
 a D1 database `agentotp` and a KV namespace `agentotp-oauth-kv` (change `name` and `database_name` in
 `wrangler.jsonc` to use other names). From a fresh clone it takes about a minute.
+
+`npm run deploy` cannot ask you questions, so settle two things first:
+
+- **New Cloudflare account:** it needs a workers.dev address. If the deploy stops at "register a workers.dev subdomain",
+  open the link in that message, choose a name and run it again.
+- **Several Cloudflare accounts:** set the environment variable `CLOUDFLARE_ACCOUNT_ID` to the one to use, also when you
+  update.
 
 `npm run deploy` runs [`scripts/deploy.mjs`](../scripts/deploy.mjs): it applies migrations if the database already
 exists, builds, runs `wrangler deploy` (which creates the D1 database and KV namespace on the first run), and applies
@@ -161,6 +170,8 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
   workflow replaces the code with that release, keeps your Worker name, vars and database ids in `wrangler.jsonc`,
   removes the Dependabot config that copies made before 2.3.0 got from AgentOTP, and pushes to `main`. Workers
   Builds then redeploys, and `npm run deploy` applies new migrations first. It refuses to install an older version.
+  If `/healthz` still shows the old version, the build failed: open it in Cloudflare (Workers & Pages → your Worker →
+  Deployments → View build history) and press **Retry build**. Running the workflow again does nothing.
   If your copy was made before this workflow existed, add it once: create `.github/workflows/update.yml` in your
   repository with the contents of [ours](../.github/workflows/update.yml).
 - **GitLab, or without GitHub Actions:** in a clone of your repository, run
@@ -172,7 +183,8 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
 - **New versions:** click **Watch → Custom → Releases** on [kuanlinb/agentotp](https://github.com/kuanlinb/agentotp)
   to get an email for each release. If GitHub opens Dependabot pull requests in your copy, close them and update
   with the workflow instead: merging one deploys straight to your site.
-- **Command line:** `git pull`, `npm ci`, `npm run deploy` (or `node scripts/deploy.mjs --migrate` with an overlay).
+- **Command line:** `git pull`, `npm ci`, `npm run deploy` (or `node scripts/deploy.mjs --migrate` with an overlay). With
+  several Cloudflare accounts, set `CLOUDFLARE_ACCOUNT_ID` first.
 - Read [CHANGELOG.md](../CHANGELOG.md) first. Migrations are additive, so the previous code keeps working with the new
   schema and `npx wrangler rollback` is safe.
 - Before a migration on an instance with real data, take a D1 Time Travel bookmark:
@@ -188,8 +200,14 @@ URL from `ORIGIN` in the environment, or from `vars.ORIGIN` in the overlay.
 
 - **Lost every passkey, still have the root secret:** open `/recover`, paste the root secret, and register a new
   passkey. Every admin gets a push notification and the event is logged.
-- **Recovery page turned off:** `node scripts/bootstrap.mjs recover <user_id>` writes a recovery invite straight into
-  D1 (needs `wrangler login` to the account).
+- **Recovery page turned off:** these write a recovery invite straight into D1 (needs `wrangler login` to the account).
+  The first one lists the user ids. In PowerShell, set the address with `$env:ORIGIN="https://<your-instance>"` first.
+
+  ```bash
+  npx wrangler d1 execute DB --remote --command "SELECT id, display_name, role FROM users"
+  ORIGIN=https://<your-instance> node scripts/bootstrap.mjs recover <user_id>
+  ```
+
 - **Lost the root secret:** the stored TOTP secrets cannot be decrypted. Restore from an encrypted backup file
   ([docs/backup.md](backup.md)) into a fresh instance.
 

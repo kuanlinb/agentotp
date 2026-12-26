@@ -26,12 +26,14 @@ export async function getVapid(env: Env): Promise<Vapid | null> {
 /** 沒有 VAPID 金鑰時產生一組（只會成功一次）；回傳最後實際使用的公鑰 */
 export async function ensureVapid(env: Env): Promise<string | null> {
   if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) return env.VAPID_PUBLIC_KEY;
-  if (await getInstance(env, "vapid")) return (await getVapid(env))?.publicKey ?? null;
+  // undefined：存著的那把解不開（設定完成前換過根金鑰），換一把新的
+  const old = await getVapid(env).catch(() => undefined);
+  if (old) return old.publicKey;
   const kp = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const pub = b64url(new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer));
   const jwk = (await crypto.subtle.exportKey("jwk", kp.privateKey)) as JsonWebKey;
   const { secret_ct, iv, key_version } = await encryptSecret(env, AAD_ID, AAD_OWNER, jwk.d!);
-  await claimInstance(env, "vapid", JSON.stringify({ pub, ct: secret_ct, iv, kv: key_version } satisfies Stored));
+  await (old === null ? claimInstance : setInstance)(env, "vapid", JSON.stringify({ pub, ct: secret_ct, iv, kv: key_version } satisfies Stored));
   return (await getVapid(env))?.publicKey ?? null;
 }
 

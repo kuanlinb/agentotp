@@ -114,6 +114,25 @@ describe("several requests waiting", () => {
     expect((await t.ask(old, t.accountId)).status).toBe("no_connection");
     expect((await t.approve(id)).status).toBe(409);
   });
+  it("the code of a one-time approval is not about to expire", async () => {
+    const t = await withApprovalAccount();
+    await t.approve(pendingId(await t.ask(t.connId, t.accountId)));
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: (Math.floor(Date.now() / 30_000) + 1) * 30_000 + 25_000 });
+    try {
+      const code = t.ask(t.connId, t.accountId, { minValiditySeconds: undefined });
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+      await vi.advanceTimersByTimeAsync(6_000);
+      const { result } = (await code) as { result: { expires_in: number } };
+      expect(result.expires_in).toBeGreaterThan(20);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("an app whose id is a URL has the same id on every computer: the second one does not disconnect the first", async () => {
+    const t = await withApprovalAccount();
+    for (let i = 0; i < 2; i++) expect((await t.connectApp(t.owner.api, t.accountId, "claude.ai")).status).toBe(200);
+    expect(t.all(`SELECT 1 FROM connections WHERE kind = 'oauth' AND revoked_at IS NULL`)).toHaveLength(2);
+  });
 });
 
 describe("'don't ask again'", () => {

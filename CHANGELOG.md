@@ -5,6 +5,39 @@ and versions follow [Semantic Versioning](https://semver.org/). The running vers
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-26
+
+Fixes only. No database migration.
+
+### Fixed
+- **Connecting Claude Code on a second computer no longer disconnects the first one.** The same goes for other AI apps
+  whose id is a web address, because that id is the same on every computer. Connecting such an app again on one computer
+  now adds an entry to the list (at most 20 connections); revoke the old one there.
+- "Ask me first" could show ON while it was off: when creating a token or connection failed after the switch was saved,
+  switching it back on and trying again did not save it. "Ask me first for every account" also stayed ON on screen when
+  saving failed.
+- A session that ends while the app is open leads to the sign-in page. The app showed an error every second instead.
+- Opening the app without a network waits for the connection instead of showing the sign-in page.
+- The approval page notices when the request was already answered on another device, and a failed check no longer hides
+  the banner of a waiting request.
+- The one-time token window does not close on a tap outside it.
+- Codes: a code that was calculated just before it changed could be shown for a whole period too long, and the
+  placeholder dots could be copied as a code. After a one-time approval the code is good for at least 10 seconds,
+  unless the agent sets `min_validity_seconds`.
+- Adding accounts: the camera stops when a code was refused and can try again, typed text stays when you look at another tab, and a
+  service name with a colon survives an otpauth link. More than 50 links are no longer cut without a word.
+- Pressing Restore again after an interruption continues where it stopped instead of adding the accounts twice, as long
+  as the window stays open.
+- Agents: a request cancelled while the agent waits is no longer reported as pending, and `requires_approval` in the
+  account list also says yes when the connection always asks.
+- Activity shows what became of a request also on an account's own page, and an answered request no longer turns into
+  "expired" when its time is up.
+- "Signed-in devices" leaves out browsers whose session ended after 7 days without use.
+- Setup: the root secret can be replaced before setup is finished, as the page says; only the newest setup link works; and
+  an `ORIGIN` with a slash at the end works.
+- `scripts/backup.mjs` no longer overwrites the backup made earlier the same day.
+- Short screens can scroll inside every dialog, and the fields of "Add account" have names for screen readers.
+
 ## [2.4.0] - 2026-12-26
 
 This release has two database migrations: 0007 adds a column, and 0008 allows one active connection per user and OAuth
@@ -269,7 +302,8 @@ Prepared for public release but not published; the public history starts at 2.2.
 - Push subscriptions are only removed on 404/410; other push errors are recorded instead of silently dropping devices.
 - Notification clicks only open same-origin URLs.
 
-[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/kuanlinb/agentotp/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/kuanlinb/agentotp/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/kuanlinb/agentotp/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/kuanlinb/agentotp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/kuanlinb/agentotp/releases/tag/v2.2.0

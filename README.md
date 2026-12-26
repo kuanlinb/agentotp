@@ -122,7 +122,7 @@ curl -H "Authorization: Bearer abx_..." \
 | `reason` | up to 200 characters | Shown to you, marked as untrusted text, when approval is needed. A different reason needs its own approval; a longer one is refused |
 | `approval_id` | from the last response | Pass it when you call again after `pending_approval`: the retry then uses that request's answer and no other, even if the reason is reworded |
 | `wait_seconds` | 0–25, default 20 | How long the request waits for your approval before it returns |
-| `min_validity_seconds` | 0–20, default 0 | If the current code expires sooner than this, wait for the next one |
+| `min_validity_seconds` | 0–20, default 0, or 10 after a one-time approval | If the current code expires sooner than this, wait for the next one |
 
 The response is either `status: "ok"` with `code`, `expires_in` and `next_code`, or `status: "pending_approval"`
 (HTTP 202 with a `Retry-After` header) with `approval_id` and `retry_after_seconds`. Pending approval is not an

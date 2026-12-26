@@ -16,7 +16,8 @@ export function PendingApprovals() {
   const [pending, setPending] = useState<Pending[]>([]);
 
   const load = useCallback(async () => {
-    const r = await api<{ approvals: Pending[] }>("GET", "/app-api/approvals").catch(() => ({ approvals: [] }));
+    const r = await api<{ approvals: Pending[] }>("GET", "/app-api/approvals").catch(() => null);
+    if (!r) return;
     setPending(r.approvals);
     // 主畫面 App 圖示上顯示待核准數量（支援的瀏覽器才有）
     const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };

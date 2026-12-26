@@ -65,7 +65,7 @@ export function VaultPage() {
       const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
       setAccounts(v.accounts.sort((x, y) => byName.compare(x.issuer, y.issuer) || byName.compare(x.label, y.label)));
     } catch (e) {
-      toast.error(errorMessage(e));
+      toast.error(errorMessage(e), { id: "vault-load" });
     } finally {
       loading.current = false;
     }
@@ -328,7 +328,7 @@ function CodeCard({ a, now, fetchedAt, onMore }: { a: VaultAccount; now: number;
     try {
       await navigator.clipboard.writeText(value);
       api("POST", `/app-api/accounts/${a.id}/copied`).catch(() => {});
-      toast.success(urgent ? t.copiedNext : t.copied, { duration: 1500 });
+      toast.success(urgent && passed <= 0 ? t.copiedNext : t.copied, { duration: 1500 });
     } catch {
       toast.error(t.copyFailed);
     }
@@ -356,7 +356,7 @@ function CodeCard({ a, now, fetchedAt, onMore }: { a: VaultAccount; now: number;
           <MoreHorizontal />
         </Button>
       </div>
-      <button className="flex w-full items-end justify-between gap-2 px-4 pb-4 pt-1 text-left" onClick={copy} aria-label={`${t.copyCodeFor(a.issuer)} ${code}`}>
+      <button className="flex w-full items-end justify-between gap-2 px-4 pb-4 pt-1 text-left" disabled={passed > 1} onClick={copy} aria-label={`${t.copyCodeFor(a.issuer)} ${code}`}>
         <CodeTiles code={code} urgent={urgent} />
         {urgent && passed <= 0 ? (
           <span className="pb-1 text-right text-[11px] leading-tight text-muted-foreground">{t.next}<br /><span className="font-mono tabular-nums text-foreground">{formatCode(a.next_code)}</span></span>
