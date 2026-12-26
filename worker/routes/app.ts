@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AccountRow, Env } from "../env";
 import type { AppEnv } from "./session";
-import { dropInvites, dropOwnLinks, dropRecoveryLinks, hasSudo, requireAdmin, requireSudo, requireUser, writeSignedIn } from "./session";
+import { IDLE, dropInvites, dropOwnLinks, dropRecoveryLinks, hasSudo, requireAdmin, requireSudo, requireUser, writeSignedIn } from "./session";
 import { HttpError, b64url, cleanText, now, randomBytes, randomId, readJson, reqMeta, sha256hex, userAgent } from "../lib/util";
 import { IN_CONNECTION_SCOPE, SHARED_ACCESS_EVENTS, VISIBLE_TO_CONNECTION, audit, computeCode, dailyCounter, dropApprovals, visibleAccounts } from "../lib/core";
 import type { Connection } from "../env";
@@ -48,17 +48,6 @@ app.get("/vault", async (c) => {
        FROM shares s JOIN accounts a ON a.id = s.account_id JOIN users u ON u.id = a.owner_id
       WHERE s.grantee_id = ? AND s.accepted_at IS NULL AND u.disabled_at IS NULL ORDER BY s.created_at DESC LIMIT 100`,
   ).bind(user.id).all();
-  const items = await Promise.all(accounts.map(async (a) => ({
-    id: a.id, digits: a.digits, algorithm: a.algorithm,
-    require_approval: !!a.require_approval, notify_access: !!a.notify_access, owner_id: a.owner_id, owner_name: a.owner_name, mine: a.owner_id === user.id,
-    shared_with: shares.filter((s) => s.account_id === a.id).map((s) => ({ id: s.grantee_id, name: s.display_name, pending: !!s.pending })),
-    // 一筆算不出來（金鑰版本不見、資料損壞）只標記那一筆，不讓整頁失敗
-    ...(await computeCode(c.env, a).catch((e: Error) => {
-      console.error("vault code failed", a.id, e.message);
-      const dash = "-".repeat(a.digits);
-      return { account_id: a.id, issuer: a.issuer, label: a.label, period: a.period, code: dash, next_code: dash, expires_in: a.period, error: "unreadable" };
-    })),
-  })));
   // 在 App 裡看碼要留紀錄（每人每個帳號每小時最多一筆），寫完才回應
   if (accounts.length) {
     const m = reqInfo(c);
@@ -73,6 +62,17 @@ app.get("/vault", async (c) => {
     ).bind(t, user.id, m.ip, m.ua, m.country, m.city, m.network, JSON.stringify(accounts.map((a) => a.id))).run()
       .catch((e: Error) => console.error("code.view audit failed", e.message));
   }
+  const items = await Promise.all(accounts.map(async (a) => ({
+    id: a.id, digits: a.digits, algorithm: a.algorithm,
+    require_approval: !!a.require_approval, notify_access: !!a.notify_access, owner_id: a.owner_id, owner_name: a.owner_name, mine: a.owner_id === user.id,
+    shared_with: shares.filter((s) => s.account_id === a.id).map((s) => ({ id: s.grantee_id, name: s.display_name, pending: !!s.pending })),
+    // 一筆算不出來（金鑰版本不見、資料損壞）只標記那一筆，不讓整頁失敗
+    ...(await computeCode(c.env, a).catch((e: Error) => {
+      console.error("vault code failed", a.id, e.message);
+      const dash = "-".repeat(a.digits);
+      return { account_id: a.id, issuer: a.issuer, label: a.label, period: a.period, code: dash, next_code: dash, expires_in: a.period, error: "unreadable" };
+    })),
+  })));
   return c.json({ server_time: Date.now(), accounts: items, share_invitations: invitations });
 });
 
@@ -136,7 +136,7 @@ app.post("/accounts", async (c) => {
   const body = await readJson<{ uris?: unknown; manual?: Partial<OtpParams> }>(c.req);
   const failed: { code: string; message: string }[] = [];
   const skipped: string[] = [];
-  const inputs = (optionalStrings(body.uris, "uris") || []).slice(0, 50);
+  const inputs = optionalStrings(body.uris, "uris") || [];
   const params: OtpParams[] = [];
   // 名稱會給 AI 看到（分享的帳號也會給對方的 AI 看到），所以不收看不見的字元
   const add = (p: OtpParams) => {
@@ -197,7 +197,7 @@ app.get("/accounts/:id/activity", async (c) => {
     since = s?.accepted_at ?? Number.MAX_SAFE_INTEGER;
   }
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, ${ownNetworkCols("?3")},
+    `SELECT l.id, l.ts, l.actor_type, l.event, l.outcome, CASE WHEN l.event = 'approval.request' THEN ${REQUEST_STATE} END AS request_state, ${ownNetworkCols("?3")},
             cn.name AS connection_name, cn.kind AS connection_kind, u.display_name AS actor_name
        FROM audit_log l LEFT JOIN connections cn ON cn.id = l.connection_id LEFT JOIN users u ON u.id = l.actor_user_id
       WHERE l.account_id = ?1 AND l.event IN ${SHARED_ACCESS_EVENTS} AND (l.ts >= ?2 OR l.actor_user_id = ?3)
@@ -387,11 +387,11 @@ app.get("/connections", async (c) => {
 });
 
 /** 有效連線（未撤銷、未過期）是否已達上限；excludeClientId：重新連接時會被取代的那個 App 不算 */
-async function tooManyConnections(env: Env, userId: string, excludeClientId?: string) {
+async function tooManyConnections(env: Env, userId: string, excludeClientId: string | null = null) {
   const active = await env.DB.prepare(
     `SELECT COUNT(*) AS n FROM connections WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
        AND (? IS NULL OR oauth_client_id IS NULL OR oauth_client_id != ?)`,
-  ).bind(userId, now(), excludeClientId ?? null, excludeClientId ?? null).first<{ n: number }>();
+  ).bind(userId, now(), excludeClientId, excludeClientId).first<{ n: number }>();
   return (active?.n ?? 0) >= 20;
 }
 
@@ -566,7 +566,7 @@ app.delete("/connections/:id", async (c) => {
 // ---------- 使用紀錄 ----------
 
 /** 「要求允許」紀錄寫下時都是 pending；顯示時改看那個要求現在的狀態（過了期限還沒處理的算 expired；30 天後要求被清掉就是 NULL） */
-const REQUEST_STATE = `(SELECT CASE WHEN ap.status IN ('pending', 'approved') AND ap.expires_at <= CAST(strftime('%s', 'now') AS INTEGER)
+const REQUEST_STATE = `(SELECT CASE WHEN ap.status = 'pending' AND ap.expires_at <= CAST(strftime('%s', 'now') AS INTEGER)
   THEN 'expired' ELSE ap.status END FROM approvals ap WHERE ap.id = json_extract(l.detail, '$.approval_id'))`;
 
 const AUDIT_KINDS: Record<string, string> = {
@@ -880,8 +880,8 @@ app.patch("/passkeys/:id", async (c) => {
 app.get("/sessions", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT substr(id_hash, 1, 12) AS id, created_at, last_seen_at, ip, ua, id_hash = ? AS current FROM sessions
-      WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC`,
-  ).bind(c.get("sessionHash"), c.get("user").id, now()).all();
+      WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ? ORDER BY last_seen_at DESC`,
+  ).bind(c.get("sessionHash"), c.get("user").id, now(), now() - IDLE).all();
   return c.json({ sessions: results });
 });
 
@@ -1091,11 +1091,13 @@ app.post("/oauth/:rid", async (c) => {
   const all = !!optionalBool(body.all, "all"), ids = optionalStrings(body.account_ids, "account_ids") || [];
   const { authRequest, consent } = await loadOauthRequest(c, rid);
   let chosen: string[] = [];
+  // 用網址當 id 的 App（例如 Claude Code），每台電腦的 id 都一樣：不能當成同一個 App 重新連接，否則會把另一台的連線撤銷
+  const client = consent.clientDomain ? null : consent.clientId;
   if (body.approve) {
     // 先檢查（可能要求重新驗證），通過後才把授權要求用掉
     requireSudo(c);
     chosen = await assertScope(c.env, user.id, all, ids);
-    if (await tooManyConnections(c.env, user.id, consent.clientId)) {
+    if (await tooManyConnections(c.env, user.id, client)) {
       throw new HttpError(400, "Too many connections (limit 20)", "connection_limit");
     }
   }
@@ -1116,10 +1118,10 @@ app.post("/oauth/:rid", async (c) => {
   const db = c.env.DB;
   // 同一個 App 重新連接：取代舊的連線（舊的立刻失效），不會越積越多。取代和建立在同一個寫入裡，同時連兩次也只留一個
   const res = await writeSignedIn(c, [
-    ...dropApprovals(c.env, `connection_id IN (SELECT id FROM connections WHERE ${old})`, user.id, consent.clientId),
-    db.prepare(`UPDATE connections SET revoked_at = ? WHERE ${old} RETURNING id`).bind(now(), user.id, consent.clientId),
+    ...dropApprovals(c.env, `connection_id IN (SELECT id FROM connections WHERE ${old})`, user.id, client),
+    db.prepare(`UPDATE connections SET revoked_at = ? WHERE ${old} RETURNING id`).bind(now(), user.id, client),
     db.prepare(`INSERT INTO connections (id, user_id, kind, name, oauth_client_id, scope_all, created_at) VALUES (?, ?, 'oauth', ?, ?, ?, ?)`)
-      .bind(id, user.id, name, consent.clientId, all, await connectionTime(c.env, user.id)),
+      .bind(id, user.id, name, client, all, await connectionTime(c.env, user.id)),
     addAccounts(c.env, id, chosen),
   ]);
   c.executionCtx.waitUntil(revokeOauthGrants(c.env, user.id, (res[2].results as { id: string }[]).map((o) => o.id)));

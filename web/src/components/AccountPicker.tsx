@@ -32,7 +32,10 @@ export async function saveAsk(accounts: PickableAccount[], ask: AskMap) {
   const changed = accounts.filter((a) => a.mine && a.id in ask && ask[a.id] !== !!a.require_approval);
   // 先開再關：就算關的那一步被取消，要開的保護也已經生效
   changed.sort((x, y) => Number(ask[y.id]) - Number(ask[x.id]));
-  for (const a of changed) await api("PATCH", `/app-api/accounts/${a.id}`, { require_approval: ask[a.id] });
+  for (const a of changed) {
+    await api("PATCH", `/app-api/accounts/${a.id}`, { require_approval: ask[a.id] });
+    a.require_approval = ask[a.id];
+  }
   return changed.length;
 }
 

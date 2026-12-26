@@ -37,6 +37,7 @@ export function AddAccountSheet({ open, onOpenChange, onAdded }: { open: boolean
       onOpenChange(false);
     } catch (e) {
       toast.error(errorMessage(e));
+      return errorMessage(e);
     } finally {
       setBusy(false);
     }
@@ -82,8 +83,8 @@ export function AddAccountSheet({ open, onOpenChange, onAdded }: { open: boolean
           </TabsList>
           <TabsContent value="scan" className="pt-4">{open && tab === "scan" && <Scanner onFound={(uris) => submit({ uris })} busy={busy} />}</TabsContent>
           <TabsContent value="image" className="pt-4"><ImagePicker onFound={(uris) => submit({ uris })} busy={busy} /></TabsContent>
-          <TabsContent value="paste" className="pt-4"><PasteForm onSubmit={(uris) => submit({ uris })} busy={busy} /></TabsContent>
-          <TabsContent value="manual" className="pt-4"><ManualForm onSubmit={(manual) => submit({ manual })} busy={busy} /></TabsContent>
+          <TabsContent value="paste" forceMount className="pt-4 data-[state=inactive]:hidden"><PasteForm onSubmit={(uris) => submit({ uris })} busy={busy} /></TabsContent>
+          <TabsContent value="manual" forceMount className="pt-4 data-[state=inactive]:hidden"><ManualForm onSubmit={(manual) => submit({ manual })} busy={busy} /></TabsContent>
           <TabsContent value="backup" className="pt-4"><RestoreForm onDone={() => { onAdded(); onOpenChange(false); }} /></TabsContent>
         </Tabs>
       </SheetContent>
@@ -91,7 +92,7 @@ export function AddAccountSheet({ open, onOpenChange, onAdded }: { open: boolean
   );
 }
 
-function Scanner({ onFound, busy }: { onFound: (uris: string[]) => void; busy: boolean }) {
+function Scanner({ onFound, busy }: { onFound: (uris: string[]) => Promise<string | undefined>; busy: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [err, setErr] = useState<{ msg: string; detail: string } | null>(null);
   const [status, setStatus] = useState(() => tr(addAccountMsgs).openingCamera);
@@ -125,7 +126,12 @@ function Scanner({ onFound, busy }: { onFound: (uris: string[]) => void; busy: b
               done.current = true;
               navigator.vibrate?.(50);
               setStatus(tr(addAccountMsgs).found);
-              onFoundRef.current(found);
+              const failed = await onFoundRef.current(found);
+              done.current = false;
+              if (failed) {
+                stream?.getTracks().forEach((t) => t.stop());
+                setErr({ msg: failed, detail: "" });
+              }
               return;
             }
           } catch { /* keep scanning */ }
@@ -265,7 +271,7 @@ function ManualForm({ onSubmit, busy }: { onSubmit: (m: Record<string, unknown>)
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="space-y-1.5"><Label>{label}</Label>{children}</div>;
+  return <label className="block space-y-1.5"><span className="text-sm leading-none font-medium">{label}</span>{children}</label>;
 }
 
 function Sel({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
@@ -273,7 +279,7 @@ function Sel({ label, value, onChange, options }: { label: string; value: string
     <div className="space-y-1.5">
       <Label className="text-xs">{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+        <SelectTrigger className="w-full" aria-label={label}><SelectValue /></SelectTrigger>
         <SelectContent>{options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
       </Select>
     </div>

@@ -1,6 +1,12 @@
 // /auth/setup/status 要說清楚根金鑰的狀態（沒設定、不能用、正常），而且不能洩漏金鑰本身
-import { describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import type { Hono } from "hono";
+import { describe, expect, it, vi } from "vitest";
+import { decodeSecret, deriveBytes } from "../../shared/keys";
 import { setup } from "../../worker/routes/setup";
+import { newInstance } from "./instance";
+
+vi.mock("@cloudflare/workers-oauth-provider", () => ({ authorizationErrorRedirect: () => "" }));
 
 const ROOT = Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString("base64url");
 const LEGACY = JSON.stringify({ "1": Buffer.from(Array.from({ length: 32 }, (_, i) => 255 - i)).toString("base64") });
@@ -55,4 +61,23 @@ describe("setup status: root secret state", () => {
     const body = JSON.parse((await status({ AGENTOTP_SECRET: ROOT }, true)).text);
     expect(body).toMatchObject({ needs_setup: false, root_secret_state: "ok", recover_enabled: true });
   });
+});
+
+it("before setup is finished the secret can be replaced, and only the newest setup link works", async () => {
+  const t = newInstance();
+  t.web.route("/auth/setup", setup as unknown as Hono);
+  const claim = async (secret: string) => {
+    const post = async (path: string, body: unknown) => {
+      const res = await t.web.request(`/auth/setup/${path}`, {
+        method: "POST", headers: { "content-type": "application/json", origin: "https://otp.test" }, body: JSON.stringify(body),
+      }, { ...t.env, AGENTOTP_SECRET: secret }, t.ctx);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const { nonce } = (await post("challenge", { purpose: "setup" })).body;
+    const key = await deriveBytes(decodeSecret(secret), "setup-proof");
+    return (await post("claim", { nonce, proof: createHmac("sha256", key).update(nonce).digest("base64url") })).status;
+  };
+  expect(await claim(ROOT)).toBe(200);
+  expect(await claim(Buffer.alloc(32, 7).toString("base64url"))).toBe(200);
+  expect(t.all(`SELECT 1 FROM invites WHERE used_at IS NULL AND expires_at > 0`)).toHaveLength(1);
 });

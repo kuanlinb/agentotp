@@ -10,6 +10,7 @@ export const appMsgs = defineMessages({
     revokedAll: "All AI connections revoked",
     reviewConnections: "Look at them first",
     keepAll: "Keep them",
+    offline: "Waiting for a network connection…",
   },
   "zh-Hant": {
     vault: "保險箱", agents: "AI 連線", activity: "紀錄", settings: "設定",
@@ -20,5 +21,6 @@ export const appMsgs = defineMessages({
     revokedAll: "已撤銷所有 AI 連線",
     reviewConnections: "先看有哪些",
     keepAll: "保留",
+    offline: "等待網路連線…",
   },
 });

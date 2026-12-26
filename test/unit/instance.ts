@@ -124,7 +124,7 @@ export function newInstance() {
     if (!conn) return { status: "no_connection" as const };
     const account = (await connectionAccounts(env, conn as Connection)).find((a) => a.id === accountId);
     if (!account) return { status: "no_account" as const };
-    return issueCodeForConnection(env, ctx, conn, account, REQ, { waitSeconds: 0, ...opts });
+    return issueCodeForConnection(env, ctx, conn, account, REQ, { waitSeconds: 0, minValiditySeconds: 0, ...opts });
   }
 
   /** 分享帳號，對方也接受了 */
@@ -133,10 +133,10 @@ export function newInstance() {
     await friend.api("POST", `/app-api/accounts/${accountId}/shares/accept`);
   }
 
-  /** 用 OAuth 連接同一個 App */
-  async function connectApp(api: Api, accountId: string) {
+  /** 用 OAuth 連接同一個 App；clientDomain：用網址當 id 的 App */
+  async function connectApp(api: Api, accountId: string, clientDomain?: string) {
     const rid = randomId(24);
-    const cookie = `${consentCookie(rid)}=${await sealConsent(env, rid, { authRequest: {}, consent: { clientId: "app", clientName: "App" } })}`;
+    const cookie = `${consentCookie(rid)}=${await sealConsent(env, rid, { authRequest: {}, consent: { clientId: "app", clientName: "App", clientDomain } })}`;
     return api("POST", `/app-api/oauth/${rid}`, { approve: true, account_ids: [accountId] }, cookie);
   }
 

@@ -52,13 +52,13 @@ It asks for the passphrase (or reads `BACKUP_PASSPHRASE`) and prints `otpauth://
 ### Database backup
 
 ```bash
-node scripts/backup.mjs            # → ~/.agentotp/db-backup-<date>.json
+node scripts/backup.mjs            # → ~/.agentotp/db-backup-<time>.json
 ```
 
 The file holds every account, still encrypted with the server keys. To read it you need the deployment secrets in a JSON file (`{"AGENTOTP_SECRET": "..."}`, plus `AGENTOTP_SECRET_PREVIOUS` and/or the legacy `ENC_KEYS` if you have them):
 
 ```bash
-node scripts/offline-decrypt.mjs ~/.agentotp/db-backup-2026-11-02.json --keys secrets.json
+node scripts/offline-decrypt.mjs ~/.agentotp/db-backup-2026-11-02T09-30-00.json --keys secrets.json
 ```
 
 Keep the database backup and the secrets in different places. Anyone with both can read every account.

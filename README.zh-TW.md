@@ -130,7 +130,7 @@ curl -H "Authorization: Bearer abx_..." \
 | `reason` | 最多 200 字 | 需要核准時顯示給你看，會標示成「未經驗證的文字」。理由不同就要另外核准；超過 200 字會被拒絕 |
 | `approval_id` | 上一次回傳的值 | 收到 `pending_approval` 後再叫一次時帶上：只看那一個請求的結果，就算理由換了說法也一樣 |
 | `wait_seconds` | 0–25，預設 20 | 等你核准最多等幾秒才回傳 |
-| `min_validity_seconds` | 0–20，預設 0 | 目前的碼剩不到這麼多秒，就等下一組 |
+| `min_validity_seconds` | 0–20，預設 0；單次核准後預設 10 | 目前的碼剩不到這麼多秒，就等下一組 |
 
 回傳有兩種：`status: "ok"`，附 `code`、`expires_in`、`next_code`；或 `status: "pending_approval"`（HTTP 202，帶 `Retry-After` 標頭），附 `approval_id` 和 `retry_after_seconds`。
 等待核准不是錯誤，過 `retry_after_seconds` 秒，用同樣的參數加上 `approval_id` 再叫一次就好。

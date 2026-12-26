@@ -104,7 +104,7 @@ export function parseOtpauth(uri: string): OtpParams {
   const q = u.searchParams;
   let issuer = q.get("issuer") || "";
   let account = label;
-  const colon = label.indexOf(":");
+  const colon = issuer && label.startsWith(`${issuer}:`) ? issuer.length : label.indexOf(":"); // 服務名稱本身可能有冒號
   if (colon >= 0) {
     issuer = issuer || label.slice(0, colon).trim();
     account = label.slice(colon + 1).trim();

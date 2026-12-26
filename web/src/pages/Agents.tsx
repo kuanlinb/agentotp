@@ -83,7 +83,6 @@ export function AgentsPage() {
   };
 
   const setAlwaysAsk = async (c: Conn, on: boolean) => {
-    setConns((list) => list?.map((x) => (x.id === c.id ? { ...x, always_ask: on ? 1 : 0 } : x)) ?? null);
     try {
       await api("PATCH", `/app-api/connections/${c.id}`, { always_ask: on });
       toast.success(on ? t.alwaysAskOn : t.alwaysAskOff);
@@ -368,7 +367,7 @@ function TokenDialog({ created, example: fallback, onClose }: { created: { name:
   ];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>{t.tokenTitle(created.name)}</DialogTitle>
           <DialogDescription>{t.tokenDesc}</DialogDescription>

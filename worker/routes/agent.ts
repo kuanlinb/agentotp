@@ -10,9 +10,8 @@ export function jsonRes(data: unknown, status = 200, headers: Record<string, str
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", ...NO_STORE, ...headers } });
 }
 
-function publicAccount(a: { id: string; issuer: string; label: string; require_approval: number; owner_name: string; shared_with_me: number }) {
-  return { id: a.id, issuer: a.issuer, label: a.label, requires_approval: !!a.require_approval, owner: a.owner_name, shared_with_me: !!a.shared_with_me };
-}
+const publicAccount = (conn: Connection) => (a: { id: string; issuer: string; label: string; require_approval: number; owner_name: string; shared_with_me: number }) =>
+  ({ id: a.id, issuer: a.issuer, label: a.label, requires_approval: !!(a.require_approval || conn.always_ask), owner: a.owner_name, shared_with_me: !!a.shared_with_me });
 
 async function getCode(env: Env, ctx: ExecutionContext, conn: Connection, req: Request, query: string, opts: IssueOptions): Promise<IssueResult> {
   const accounts = await connectionAccounts(env, conn);
@@ -61,7 +60,7 @@ export async function handleRest(req: Request, env: Env, ctx: ExecutionContext, 
   if (req.method !== "GET") return jsonRes({ error: "method_not_allowed", message: "Only GET is supported" }, 405);
   ctx.waitUntil(touchConnection(env, conn, clientIp(req)));
   if (url.pathname === "/api/v1/accounts") {
-    return jsonRes({ accounts: (await connectionAccounts(env, conn)).map(publicAccount) });
+    return jsonRes({ accounts: (await connectionAccounts(env, conn)).map(publicAccount(conn)) });
   }
   if (url.pathname === "/api/v1/code") {
     const q = url.searchParams;
@@ -142,7 +141,7 @@ const TOOLS = [
         reason: { type: "string", maxLength: 200, description: "Always pass this. Why you need the code, shown to the owner when approval is needed, e.g. \"log in to GitHub to merge PR 12\". Requests without a reason are harder for the owner to allow." },
         approval_id: { type: "string", description: "Only when calling again after pending_approval: the approval_id from that result" },
         wait_seconds: { type: "integer", minimum: 0, maximum: 25, description: "How long to wait for the owner's approval before returning pending_approval (default 20)" },
-        min_validity_seconds: { type: "integer", minimum: 0, maximum: 20, description: "Return a code valid for at least this many seconds, waiting for the next one if needed (default 0)" },
+        min_validity_seconds: { type: "integer", minimum: 0, maximum: 20, description: "Return a code valid for at least this many seconds, waiting for the next one if needed (default 0, or 10 after a one-time approval)" },
       },
       required: ["query"],
       additionalProperties: false,
@@ -234,7 +233,7 @@ export async function handleMcp(req: Request, env: Env, ctx: ExecutionContext, c
       if (!TOOLS.some((t) => t.name === name)) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
       try {
         if (name === "list_2fa_accounts") {
-          const accounts = (await connectionAccounts(env, conn)).map(publicAccount);
+          const accounts = (await connectionAccounts(env, conn)).map(publicAccount(conn));
           return reply({ content: [{ type: "text", text: JSON.stringify({ accounts }) }], structuredContent: { accounts } });
         }
         if (typeof args.query !== "string" || !args.query.trim()) return toolError("query must be a non-empty string");

@@ -56,6 +56,7 @@ describe("parseOtpauth", () => {
   });
   it("issuer parameter wins over label prefix", () => {
     expect(parseOtpauth("otpauth://totp/Old:me?secret=JBSWY3DPEHPK3PXP&issuer=New").issuer).toBe("New");
+    expect(parseOtpauth("otpauth://totp/AWS%3A%20prod:me?secret=JBSWY3DPEHPK3PXP&issuer=AWS%3A%20prod")).toMatchObject({ issuer: "AWS: prod", label: "me" });
   });
   it("label without issuer", () => {
     expect(parseOtpauth("otpauth://totp/justme?secret=JBSWY3DPEHPK3PXP")).toMatchObject({ issuer: "", label: "justme" });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Ban, Bot, Fingerprint, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -46,17 +46,20 @@ export function ApprovePage({ id }: { id: string }) {
   const [confirmForever, setConfirmForever] = useState(false);
   const [nowS, setNowS] = useState(() => Date.now() / 1000);
 
+  const load = useCallback(() => api<{ approval: Approval }>("GET", `/app-api/approvals/${id}`).then((r) => setA(r.approval)), [id]);
   useEffect(() => {
-    api<{ approval: Approval }>("GET", `/app-api/approvals/${id}`).then((r) => setA(r.approval)).catch((e) => setErr(errorMessage(e)));
-  }, [id]);
+    load().catch((e) => setErr(errorMessage(e)));
+  }, [load]);
 
   // 倒數每秒更新；過期後就停
   const pending = a?.status === "pending";
   useEffect(() => {
     if (!pending) return;
     const timer = setInterval(() => setNowS(Date.now() / 1000), 1000);
-    return () => clearInterval(timer);
-  }, [pending]);
+    // 可能已經在另一台裝置上按過了
+    const poll = setInterval(() => { if (!busy && !document.hidden) load().catch(() => {}); }, 5000);
+    return () => { clearInterval(timer); clearInterval(poll); };
+  }, [pending, load, busy]);
 
   const decide = async (decision: Decision, grantSeconds = grant) => {
     // 只決定畫面上顯示的那一個要求
@@ -71,6 +74,7 @@ export function ApprovePage({ id }: { id: string }) {
       if (location.pathname === `/approve/${id}`) navigate("/", true);
     } catch (e) {
       toast.error(errorMessage(e));
+      load().catch(() => {});
     } finally {
       setBusy(null);
       setConfirmForever(false);

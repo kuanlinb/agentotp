@@ -1,5 +1,5 @@
 // 備份（下載加密備份、Google Authenticator 匯出、純文字）、從備份還原、管理員換金鑰
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, KeyRound, Loader2, QrCode, ScrollText } from "lucide-react";
 import QRCode from "qrcode";
 import { toast } from "sonner";
@@ -160,6 +160,9 @@ export function RestoreForm({ onDone }: { onDone: (created: number) => void }) {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // 中途失敗後再按一次，從還沒加的那批繼續，不會重複
+  const sent = useRef(0);
+  const created = useRef(0);
 
   const restore = async () => {
     if (!file) return;
@@ -168,14 +171,13 @@ export function RestoreForm({ onDone }: { onDone: (created: number) => void }) {
       let parsed: unknown;
       try { parsed = JSON.parse(await file.text()); } catch { throw new BackupError("bad_backup", "not json"); }
       const uris = (await decryptBackup(parsed, pass)).map(toOtpauth);
-      let created = 0;
       // 伺服器每次最多收 40 個
-      for (let i = 0; i < uris.length; i += 40) {
-        const r = await api<{ created: unknown[] }>("POST", "/app-api/accounts", { uris: uris.slice(i, i + 40) });
-        created += r.created.length;
+      for (; sent.current < uris.length; sent.current += 40) {
+        const r = await api<{ created: unknown[] }>("POST", "/app-api/accounts", { uris: uris.slice(sent.current, sent.current + 40) });
+        created.current += r.created.length;
       }
-      toast.success(t.restored(created));
-      onDone(created);
+      toast.success(t.restored(created.current));
+      onDone(created.current);
     } catch (e) {
       const code = (e as BackupError).code;
       setProblem(code === "bad_backup" ? t.badFileNext : code === "wrong_passphrase" ? t.wrongPassNext : errorMessage(e));
@@ -189,7 +191,7 @@ export function RestoreForm({ onDone }: { onDone: (created: number) => void }) {
       <p className="text-sm text-muted-foreground">{t.restoreDesc}</p>
       <div className="grid gap-1.5">
         <Label htmlFor="rs-file">{t.file}</Label>
-        <Input id="rs-file" type="file" accept=".json,application/json" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setProblem(null); }} />
+        <Input id="rs-file" type="file" accept=".json,application/json" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setProblem(null); sent.current = created.current = 0; }} />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="rs-pass">{t.pass}</Label>

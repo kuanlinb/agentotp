@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Activity, Bot, KeyRound, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { APP_NAME } from "@shared/brand";
@@ -44,13 +44,16 @@ export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [recovered, setRecovered] = useState<{ connections: number } | null>(null);
+  const [offline, setOffline] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const r = await api<{ user: Me | null; recovery_notice?: { connections: number } | null }>("GET", "/auth/me");
       setMe(r.user);
       setRecovered(r.recovery_notice ?? null);
-    } catch {
+    } catch (e) {
+      // 還沒連上網路：不知道有沒有登入，先不顯示登入頁，等一下再試
+      if (e instanceof ApiError && e.code === "network") { setOffline(true); setTimeout(refresh, 3000); return; }
       // 網路錯誤或太頻繁：保留原本的狀態，不要當成被登出（第一次載入才顯示登入頁）
       // 根金鑰沒設定（503）或不能用（500）時也會到這裡，下面的設定狀態會說明怎麼修
       setMe((prev) => (prev === undefined ? null : prev));
@@ -71,6 +74,12 @@ export function App() {
   }, [loadStatus, refresh]);
 
   useEffect(() => { refresh(); }, [refresh]);
+  // 登入狀態在開著的時候結束（從別的裝置登出、過期）：換成登入頁
+  useEffect(() => {
+    const out = () => setMe(null);
+    addEventListener("signed-out", out);
+    return () => removeEventListener("signed-out", out);
+  }, []);
   // 沒登入時看網站的設定狀態：還沒有管理員就改成首次設定，根金鑰有問題就說明怎麼修
   useEffect(() => { if (me === null) loadStatus(); }, [me, loadStatus]);
   const secretBroken = status?.root_secret_state === "missing" || status?.root_secret_state === "invalid";
@@ -95,7 +104,11 @@ export function App() {
   if (path === "/add-device") return <Shell><AddDevicePage onDone={refresh} /><AppToaster /></Shell>;
 
   if (me === undefined || (me === null && !statusTried)) {
-    return <div className="flex min-h-dvh items-center justify-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+        <Loader2 className="size-6 animate-spin" />{offline && t.offline}
+      </div>
+    );
   }
   if (!me && status && secretBroken) return <Shell><RootSecretProblemPage status={status} onRecheck={recheckSecret} /><AppToaster /></Shell>;
   if (!me && needsSetup) return <Shell><RootKeyPage mode="setup" /><AppToaster /></Shell>;

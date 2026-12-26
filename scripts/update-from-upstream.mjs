@@ -60,7 +60,7 @@ if (cmp(next, current) === 0 && ref !== "main" && !FORCE) {
     git("rm", "-q", "--", ".github/dependabot.yml");
     if (MESSAGE_FILE) writeFileSync(MESSAGE_FILE, "Remove AgentOTP's own Dependabot config\n\nUpdates come from the Update AgentOTP workflow instead.\n");
     console.log(`You already run ${current}. Staged only the removal of .github/dependabot.yml (it is for the AgentOTP project itself).`);
-  } else console.log(`You already run ${current}. Nothing to do.`);
+  } else console.log(`Your repository already has ${current}. Nothing to do. If /healthz on your site shows an older version, the last Cloudflare build failed: open it under Workers & Pages > your Worker > Deployments > View build history and press Retry build.`);
   process.exit(0);
 }
 

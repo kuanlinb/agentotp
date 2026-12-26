@@ -17,8 +17,9 @@ async function raw<T>(method: string, path: string, body?: unknown): Promise<T> 
     headers: body !== undefined || method !== "GET" ? { "content-type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : method !== "GET" ? "{}" : undefined,
     credentials: "same-origin",
-  });
+  }).catch(() => { throw new ApiError(0, "network", "Can't reach the server"); });
   const data: any = await res.json().catch(() => ({}));
+  if (data.error === "unauthenticated") dispatchEvent(new Event("signed-out"));
   if (!res.ok) throw new ApiError(res.status, data.error || "error", data.message || `HTTP ${res.status}`, data.params);
   return data as T;
 }

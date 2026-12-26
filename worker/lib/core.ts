@@ -362,7 +362,8 @@ async function tryIssue(
       }
     }
   }
-  const { next_code, ...result } = await computeCode(env, account, opts.minValiditySeconds);
+  // 核准一次只給一個碼：快到期的那個可能來不及輸入，又要再問一次
+  const { next_code, ...result } = await computeCode(env, account, opts.minValiditySeconds ?? (approvalId ? 10 : undefined));
   const released = await audit(env, {
     ...base, outcome: "ok", ...(approvalId ? { detail: { approval_id: approvalId } } : grantId && { detail: { grant_id: grantId } }),
   }, stillAllowed(conn, account, approvalId || grantId ? approver : null, grantId));
@@ -391,7 +392,7 @@ export async function hasPushDevice(env: Env, userId: string): Promise<boolean> 
 export function pendingMessage(issuer: string, notified: boolean, origin: string): string {
   const retry = "call again in 10 seconds with the same arguments and this approval_id.";
   return notified
-    ? `"${issuer}" needs the owner's approval on their phone. A notification was sent; ${retry}`
+    ? `"${issuer}" needs the owner's approval on their phone. A notification was sent (they can also open ${origin}); ${retry}`
     : `"${issuer}" needs the owner's approval, but the owner has no device with notifications turned on, so no notification was sent. ` +
       `Tell the user to open ${origin} and allow the request shown at the top of the vault; then ${retry}`;
 }
@@ -481,6 +482,7 @@ async function waitForApproval(
         .bind(pending.id).run();
       if (ok.meta.changes === 1) return { status: "approved", id: pending.id };
     }
+    if (row?.status === "expired") return null;
     if (row?.status !== "pending") break;
   }
   return { status: "pending", id: pending.id };
